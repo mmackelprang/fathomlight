@@ -271,7 +271,8 @@ function clockFace(g: THREE.Group, r: number) {
 function fixtureAt(f: Fixture) {
   const g = mount(f.x, f.y, f.dir, f.id === 'clock' ? 1.32 : 1.1); g.userData.cmd = { c: 'fixture', id: f.id }; B.clickable.push(g);
   if (f.id === 'fire') {
-    add(g, box(1.5, 1.5, .3), M.iron, 0, -.3, .12); add(g, cyl(.62, 1.5, 32), M.copper, 0, .55, .05, 0, 0, Math.PI / 2); for (const q of [-.5, 0, .5]) add(g, ring(.63, .03), M.brass, q, .55, .05, 0, Math.PI / 2);
+    // The drum overhangs the firebox: end caps flush with the firebox sides share a plane and flicker.
+    add(g, box(1.5, 1.5, .3), M.iron, 0, -.3, .12); add(g, cyl(.62, 1.62, 32), M.copper, 0, .55, .05, 0, 0, Math.PI / 2); for (const q of [-.5, 0, .5]) add(g, ring(.63, .03), M.brass, q, .55, .05, 0, Math.PI / 2);
     add(g, box(.8, .56, .06), M.brass, 0, -.4, .28); add(g, box(.64, .4, .07), M.fire, 0, -.4, .29); for (let i = -2; i <= 2; i++) add(g, box(.04, .42, .04), M.iron, i * .13, -.4, .34);
     B.fireL = new THREE.PointLight(0xff7a2c, 0, 9, 1.5); B.fireL.position.set(0, -.3, .7); g.add(B.fireL);
   } else if (f.id === 'gauge') {
