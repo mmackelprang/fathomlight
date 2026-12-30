@@ -75,6 +75,10 @@ const chartTex = paint(512, c => {
   c.moveTo(200, 450); c.lineTo(200, 370); c.lineTo(255, 370); c.lineTo(255, 450); c.lineTo(310, 450); c.lineTo(310, 370);
   c.moveTo(360, 450); c.lineTo(415, 370); c.lineTo(415, 450); c.lineTo(470, 370); c.lineTo(470, 450); c.stroke();
 });
+const plaqueTex = paint(512, c => {
+  c.fillStyle = '#b98432'; c.fillRect(0, 0, 512, 512); c.fillStyle = '#2a1c10'; c.font = '700 58px Georgia'; c.textBaseline = 'middle'; c.textAlign = 'center';
+  ['BURST', 'HOLD', 'ECHO'].forEach((w, i) => c.fillText(w, 256, 110 + i * 150)); c.fillRect(120, 182, 272, 5); c.fillRect(120, 332, 272, 5);
+});
 
 // ---------- materials ----------
 const std = (color: number, metalness: number, roughness: number, extra: object = {}) => new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
@@ -115,7 +119,7 @@ function mount(x: number, y: number, d: number, h: number) { const g = new THREE
 type Built = {
   spinning: { o: THREE.Object3D; v: number; steam: boolean }[]; puffs: { p: THREE.Sprite; x: number; f: number }[]; lamps: THREE.PointLight[];
   clickable: THREE.Object3D[]; items: Map<number, THREE.Group>; water: THREE.Mesh[]; hands: THREE.Object3D[]; wheels: THREE.Object3D[];
-  gate?: Leaf; door?: Leaf; plate?: THREE.Group; lift?: THREE.Group; needle?: THREE.Object3D; fireL?: THREE.PointLight; cog?: THREE.Object3D; lever?: THREE.Object3D; foe?: Beast; bulb?: THREE.PointLight; blocks: THREE.Mesh[]; cracks: Map<string, THREE.Object3D>; panes: Map<string, THREE.Object3D>; bell?: THREE.Group; clapper?: THREE.Group;
+  gate?: Leaf; door?: Leaf; plate?: THREE.Group; lift?: THREE.Group; needle?: THREE.Object3D; fireL?: THREE.PointLight; cog?: THREE.Object3D; lever?: THREE.Object3D; foe?: Beast; bulb?: THREE.PointLight; shutters: THREE.Object3D[]; pad?: THREE.Object3D; chime?: { mat: THREE.MeshStandardMaterial; light: THREE.PointLight }; blocks: THREE.Mesh[]; cracks: Map<string, THREE.Object3D>; panes: Map<string, THREE.Object3D>; bell?: THREE.Group; clapper?: THREE.Group;
 };
 type Beast = { g: THREE.Group; jaw: THREE.Group; legs: THREE.Group[]; light: THREE.PointLight; yaw: number };
 type Leaf = { o: THREE.Group; w: THREE.Mesh };
@@ -128,6 +132,7 @@ const models: Record<Kind, () => THREE.Group> = {
   ballast() { const g = new THREE.Group(); add(g, cyl(.18, .34, 24, .23), M.iron, 0, .18); add(g, cyl(.235, .06, 24), M.red, 0, .1); add(g, ring(.09, .03), M.iron, 0, .43); return g; },
   coal() { const g = new THREE.Group(); add(g, box(.42, .2, .26), std(0x2b2724, .2, .5), 0, .11); add(g, box(.44, .05, .28), M.copper, 0, .11); return g; },
   cork() { const g = new THREE.Group(); add(g, cyl(.22, .32, 20), M.cork, 0, .17); for (const h of [.07, .27]) add(g, cyl(.228, .04, 20), M.copper, 0, h); add(g, cyl(.02, .22, 8), M.brass, 0, .42); add(g, new THREE.SphereGeometry(.045), M.red, 0, .54); return g; },
+  reed() { const g = new THREE.Group(); add(g, box(.05, .34, .05), M.copper, 0, .2); add(g, box(.16, .05, .12), M.brass, 0, .04); return g; },
   resonator() { const g = new THREE.Group(); add(g, box(.3, .16, .2), M.cork, 0, .1); add(g, cyl(.13, .26, 16, .04), M.brass, .27, .12, 0, 0, 0, -Math.PI / 2); for (let i = 0; i < 3; i++) add(g, box(.03, .1 + i * .05, .03), M.copper, -.09 + i * .08, .22 + i * .025); return g; },
   clapper() { const g = new THREE.Group(); add(g, cyl(.025, .5, 8), M.iron, 0, .1, 0, 0, 0, Math.PI / 2); add(g, new THREE.SphereGeometry(.1, 14, 10), M.iron, .28, .1); add(g, ring(.05, .015), M.brass, -.28, .1); return g; },
   hook() { const g = new THREE.Group(); const p = new THREE.Group(); p.position.y = .08; p.rotation.y = .7; g.add(p); add(p, cyl(.028, 1.15, 10), M.cork, 0, 0, 0, 0, 0, Math.PI / 2); add(p, new THREE.ConeGeometry(.045, .24, 10), M.brass, .68, 0, 0, 0, 0, -Math.PI / 2); add(p, new THREE.TorusGeometry(.1, .022, 8, 16, 3.6), M.brass, .52, 0, .1, Math.PI / 2, 0, -1.2); return g; },
@@ -140,8 +145,8 @@ const bellGeo = (k: number) => new THREE.LatheGeometry([[.04, .5], [.2, .46], [.
 function build() {
   scene.remove(world); world.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
   world = new THREE.Group(); scene.add(world);
-  const L = LEVELS[s.level], wet = hasTide(s), dark = !!L.foe;
-  B = { spinning: [], puffs: [], lamps: [], clickable: [], items: new Map(), water: [], hands: [], wheels: [], blocks: [], cracks: new Map(), panes: new Map() };
+  const L = LEVELS[s.level], wet = hasTide(s), dark = s.level === 2;
+  B = { spinning: [], puffs: [], lamps: [], clickable: [], items: new Map(), water: [], hands: [], wheels: [], blocks: [], cracks: new Map(), panes: new Map(), shutters: [] };
   sky.color.set(wet ? 0xbfe0d2 : 0xe6d2ae); (scene.fog as THREE.FogExp2).color.set(wet ? 0x14241f : 0x2a1d13); (scene.background as THREE.Color).set(wet ? 0x0f1a17 : 0x15100c);
   sky.intensity = dark ? .42 : 1.9; if (dark) { (scene.fog as THREE.FogExp2).color.set(0x0b0d0d); (scene.background as THREE.Color).set(0x080909); }
   const wallG = new THREE.PlaneGeometry(S, H), tileG = new THREE.PlaneGeometry(S, S), sideG = new THREE.PlaneGeometry(S, .9);
@@ -172,6 +177,13 @@ function build() {
     }
     if (c === 'O') greatLamp(x, y);
     if (c === 'G') B.gate = leaf(x, y, at(x, y - 1) === '#');
+    if (c === 'S') { const ew = at(x, y - 1) === '#'; for (const q of [-.93, .93]) add(world, box(ew ? .3 : .16, H, ew ? .16 : .3), M.brass, x * S + (ew ? 0 : q), H / 2, y * S + (ew ? q : 0)); const o = add(world, box(ew ? .14 : S, H, ew ? S : .14), M.iron, x * S, H / 2, y * S); for (let i = 0; i < 5; i++) add(o, box(ew ? .17 : S, .05, ew ? S : .17), M.dark, 0, -.9 + i * .45); B.shutters.push(o); }
+    if (c === 'U') { add(world, ring(.78, .04), M.brass, x * S, .03, y * S, Math.PI / 2); B.pad = add(world, cyl(.72, .1, 32), M.red, x * S, .06, y * S); }
+    if (c === 'H') {
+      const mat = new THREE.MeshStandardMaterial({ color: 0xcfeeff, emissive: 0x6fd8ff, emissiveIntensity: .3, transparent: true, opacity: .75, roughness: .1 });
+      add(world, cyl(.5, .05, 24), M.brass, x * S, H - .2, y * S); for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283, h = .7 + (i % 3) * .28; add(world, cyl(.07, h, 12), mat, x * S + Math.cos(a) * .36, H - .25 - h / 2, y * S + Math.sin(a) * .36); }
+      const light = new THREE.PointLight(0x8fe4ff, 2, 9, 1.3); light.position.set(x * S - .8, 1.3, y * S); world.add(light); B.chime = { mat, light };
+    }
     if (c === 'C') B.cracks.set(x + ',' + y, add(world, box(S, H, S), M.cracked, x * S, H / 2, y * S));
     if (c === 'Q') { add(world, cyl(.34, .6, 8, .42), M.iron, x * S, .3, y * S); add(world, cyl(.46, .06, 8), M.brass, x * S, .63, y * S); const o = add(world, box(.86, .8, .86), M.glass, x * S, 1.06, y * S); add(o, box(.9, .04, .9), M.brass, 0, .42); B.panes.set(x + ',' + y, o); }
     if (c === 'F') { const ns = at(x - 1, y) === '#'; for (const q of [-.3, 0, .3]) add(world, new THREE.PlaneGeometry(S, H), M.fall, x * S + (ns ? 0 : q), H / 2, y * S + (ns ? q : 0), 0, ns ? 0 : Math.PI / 2); add(world, box(ns ? S : .8, .12, ns ? .8 : S), M.brass, x * S, H - .06, y * S); }
@@ -194,6 +206,10 @@ function build() {
     for (const [x, y, d] of [[1, 8, 3], [6, 1, 0], [11, 1, 0], [6, 10, 2], [11, 10, 2], [14, 3, 1], [1, 3, 3]]) porthole(x, y, d);
     for (const [x, y, d] of [[4, 6, 0], [2, 1, 0], [9, 1, 0], [9, 10, 2], [13, 1, 0]]) shelf(x, y, d);
     gears(4, 9, 1, [[0, 0, .4, 1, M.brass]]); gears(8, 6, 0, []); B.foe = beast(); cage(L.start.x, L.start.y, true);
+  } else if (s.level === 4) {
+    ([[1, 1, 3], [3, 1, 0], [2, 4, 2], [5, 2, 0], [7, 1, 0], [11, 1, 0], [7, 5, 2], [11, 5, 2], [11, 4, 1], [14, 3, 0]] as [number, number, number][]).forEach(q => lampAt(...q));
+    gears(3, 3, 1, [[0, 0, .4, 1, M.brass]], true); gears(9, 1, 0, [[-.1, 0, .44, 1, M.copper], [.5, .2, .22, -1, M.brass]], true);
+    B.foe = beast(true); cage(L.start.x, L.start.y, true);
   } else if (s.level === 3) {
     ([[1, 1, 0], [3, 3, 2], [7, 2, 0], [10, 1, 0], [14, 5, 2], [16, 2, 0], [12, 7, 3], [10, 9, 3], [14, 11, 1]] as [number, number, number][]).forEach(q => lampAt(...q));
     gears(3, 1, 1, [[0, 0, .4, 1, M.brass]]); gears(12, 1, 0, [[-.1, 0, .44, 1, M.copper], [.5, .2, .22, -1, M.brass]]); gears(10, 11, 2, [[0, 0, .46, -1, M.brass]]);
@@ -265,6 +281,8 @@ function fixtureAt(f: Fixture) {
     add(g, box(.12, .12, .8), M.iron, 0, 1, .4); const b = B.bell = new THREE.Group(); b.position.set(0, .95, .62); g.add(b);
     add(b, bellGeo(1.05), M.bell, 0, -.55); add(b, ring(.06, .02), M.iron, 0, -.02);
     const k = B.clapper = new THREE.Group(); b.add(k); add(k, cyl(.02, .7, 8), M.iron, 0, -.5); add(k, new THREE.SphereGeometry(.09, 12, 10), M.iron, 0, -.88); k.visible = false;
+  } else if (f.id === 'plaque') {
+    add(g, box(1.1, .8, .05), M.brass, 0, .2, .025); add(g, new THREE.PlaneGeometry(1, .7), new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: .5, metalness: .5 }), 0, .2, .055);
   } else if (f.id === 'chart') {
     add(g, box(1, 1, .04), M.brass, 0, .2, .02); add(g, new THREE.PlaneGeometry(.9, .9), new THREE.MeshStandardMaterial({ map: chartTex, roughness: .7, emissive: 0xffffff, emissiveMap: chartTex, emissiveIntensity: .22 }), 0, .2, .045);
   } else if (f.id === 'clock') {
@@ -287,24 +305,26 @@ function shelf(x: number, y: number, d: number) {
   for (let r = 0; r < 4; r++) { add(g, box(1.5, .05, .28), M.cork, 0, .08 + r * .5, .14); if (r < 3) for (let i = 0; i < 9; i++) if (rnd() > .2) { const h = .24 + rnd() * .14; add(g, box(.1, h, .18), [M.red, M.copper, M.flesh, M.bone][rnd() * 4 | 0], -.62 + i * .155, .1 + r * .5 + h / 2, .13, 0, 0, (rnd() - .5) * .12); } }
 }
 /** The Lanternjaw: a crab-legged thing that grew into a cracked copper pressure shell. It faces -z. */
-function beast(): Beast {
+function beast(hark = false): Beast {
   const g = new THREE.Group(); world.add(g); g.userData.cmd = { c: 'use' }; B.clickable.push(g);
   const dome = add(g, new THREE.SphereGeometry(.6, 28, 14, 0, 6.2832, 0, Math.PI / 2), M.shell, 0, .78); dome.scale.set(1, 1.05, 1.15);
   const lip = add(g, ring(.6, .06), M.brass, 0, .78, 0, Math.PI / 2); lip.scale.y = 1.15;
   for (let i = 0; i < 3; i++) add(g, new THREE.TorusGeometry(.61, .028, 8, 24, Math.PI), M.brass, 0, .78, (i - 1) * .3).scale.setScalar(i === 1 ? 1.05 : .9);
   add(g, new THREE.SphereGeometry(.5, 20, 12), M.flesh, 0, .74, .06).scale.set(1, .5, 1.1);
-  for (const q of [-.27, .27]) { add(g, ring(.1, .03), M.brass, q, 1.1, -.56, -.5); add(g, new THREE.SphereGeometry(.085, 14, 10), M.dark, q, 1.1, -.54); add(g, new THREE.SphereGeometry(.03, 8, 6), M.throat, q, 1.11, -.62); }
+  if (hark) for (const q of [-1, 1]) add(g, new THREE.CylinderGeometry(.34, .05, .6, 18, 1, true), M.bell, q * .56, 1.32, -.05, 0, 0, q * -.85);
+  if (!hark) for (const q of [-.27, .27]) { add(g, ring(.1, .03), M.brass, q, 1.1, -.56, -.5); add(g, new THREE.SphereGeometry(.085, 14, 10), M.dark, q, 1.1, -.54); add(g, new THREE.SphereGeometry(.03, 8, 6), M.throat, q, 1.11, -.62); }
   add(g, new THREE.SphereGeometry(.2, 16, 12), M.throat, 0, .7, -.36);
   for (let i = 0; i < 7; i++) { const a = (i - 3) * .3; add(g, new THREE.ConeGeometry(.045, .2, 6), M.bone, Math.sin(a) * .56, .7, -Math.cos(a) * .64, Math.PI); }
   const jaw = new THREE.Group(); jaw.position.set(0, .66, .1); g.add(jaw);
   const pan = add(jaw, new THREE.SphereGeometry(.56, 24, 10, 0, 6.2832, Math.PI / 2, Math.PI / 2), M.shell, 0, 0, -.1); pan.scale.set(1, .5, 1.2);
   for (let i = 0; i < 8; i++) { const a = (i - 3.5) * .28; add(jaw, new THREE.ConeGeometry(.05, .24, 6), M.bone, Math.sin(a) * .52, .1, -.1 - Math.cos(a) * .62); }
   const legs = Array.from({ length: 6 }, (_, i) => { const side = i % 2 ? 1 : -1, l = new THREE.Group(); l.position.set(side * .48, .66, ((i >> 1) - 1) * .38 + .08); g.add(l); add(l, cyl(.05, .46, 8), M.flesh, side * .17, .06, 0, 0, 0, side * -1.1); add(l, cyl(.045, .78, 8, .015), M.shell, side * .42, -.28, 0, 0, 0, Math.PI + side * -.16); return l; });
-  const light = new THREE.PointLight(0x6ff0d2, 3, 5, 1.4); light.position.set(0, .8, -.9); g.add(light);
+  const light = new THREE.PointLight(hark ? 0xffb060 : 0x6ff0d2, 3, 5, 1.4); light.position.set(0, .8, -.9); g.add(light);
   const f = s.foe!; g.position.set(f.x * S, 0, f.y * S); return { g, jaw, legs, light, yaw: -f.dir * Math.PI / 2 };
 }
 const pulseMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, toneMapped: false, fog: false, depthTest: false }), pulse = add(cam, ring(.3, .012), pulseMat, 0, -.05, -1.5);
 let pulseT = 9, bellT = 9;
+const echoRing = add(scene, ring(.5, .035), new THREE.MeshBasicMaterial({ color: 0xffe0a0, toneMapped: false, fog: false }), 0, .07, 0, Math.PI / 2); echoRing.visible = false;
 const carry = new THREE.PointLight(0xffd6a0, 0, 13, 1.25); carry.position.set(.3, -.1, .1); cam.add(carry);
 
 // ---------- sound, synthesised ----------
@@ -321,7 +341,7 @@ const sfx: Record<Ev, () => void> = {
   lamp: () => { tone(620, .06, .1, 'square', 420); hiss(.08, .15, 2200); }, swing: () => hiss(.18, .2, 1100), hit: () => { tone(150, .25, .25, 'sawtooth', 70); hiss(.2, .35, 500); }, skid: () => { tone(880, .3, .12, 'triangle', 760); tone(1320, .2, .06); },
   snarl: () => { tone(95, .55, .22, 'sawtooth', 60); hiss(.5, .25, 380); }, bitten: () => { tone(70, .4, .3, 'square', 40); hiss(.3, .5, 900); }, feed: () => { for (let i = 0; i < 6; i++) setTimeout(() => { tone(130, .12, .12, 'sawtooth', 80); hiss(.1, .2, 700); }, i * 620); },
   prowl: () => { hiss(.06, .14, 1500); setTimeout(() => hiss(.05, .1, 1700), 90); }, slain: () => { tone(140, 1.8, .25, 'sawtooth', 32); hiss(1.6, .3, 300); }, drink: () => [330, 440, 550].forEach((f, i) => setTimeout(() => tone(f, .2, .1), i * 110)),
-  note: () => tone([110, 330, 990][s.pitch], .7, [.16, .06, .07][s.wave], SHAPE[s.wave]), tune: () => tone([110, 330, 990][s.pitch], .12, .04, SHAPE[s.wave]),
+  note: () => tone([110, 330, 990][s.notP], s.notH ? 1.9 : .7, [.16, .06, .07][s.notW], SHAPE[s.notW]), tune: () => tone([110, 330, 990][s.pitch], .12, .04, SHAPE[s.wave]),
   shove: () => { hiss(.7, .4, 160); tone(60, .6, .2, 'sawtooth', 45); }, crumble: () => { hiss(1.2, .55, 300); tone(80, .8, .2, 'square', 35); }, shatter: () => { hiss(.5, .4, 5200); [2100, 2900, 3700].forEach((f, i) => setTimeout(() => tone(f, .25, .05), i * 50)); },
   hush: () => tone(330, 1.2, .08, 'sine', 320), crash: () => hiss(.9, .5, 700), bell: () => { for (const [f, v] of [[220, .22], [440, .1], [554, .06], [660, .05]]) tone(f, 3.5, v, 'sine'); },
   gate: () => { for (let i = 0; i < 9; i++) setTimeout(() => tone(140 + i * 9, .07, .11, 'square'), i * 150); }, valve: () => { tone(260, .16, .08, 'sawtooth', 190); hiss(.35, .1, 2600); },
@@ -337,7 +357,7 @@ const save = () => { try { if (s.won) localStorage.removeItem(KEY); else localSt
 let queue: Cmd[] = [], playing = false; const moving = (c: Cmd) => c.c === 'move';
 const wake = () => { ac ??= new AudioContext(); if (ac.state === 'suspended') ac.resume(); };
 const push = (c: Cmd) => { if (!playing) return; wake(); if (queue.length < 2) queue.push(c); };
-const KEYS: Record<string, Cmd> = { w: { c: 'move', rel: 0 }, d: { c: 'move', rel: 1 }, s: { c: 'move', rel: 2 }, a: { c: 'move', rel: 3 }, q: { c: 'turn', by: -1 }, e: { c: 'turn', by: 1 }, arrowup: { c: 'move', rel: 0 }, arrowdown: { c: 'move', rel: 2 }, arrowleft: { c: 'turn', by: -1 }, arrowright: { c: 'turn', by: 1 }, ' ': { c: 'use' }, f: { c: 'throw' }, r: { c: 'drop' }, l: { c: 'lamp' }, z: { c: 'pitch' }, x: { c: 'wave' }, c: { c: 'sound' }, 1: { c: 'slot', i: 0 }, 2: { c: 'slot', i: 1 }, 3: { c: 'slot', i: 2 } };
+const KEYS: Record<string, Cmd> = { w: { c: 'move', rel: 0 }, d: { c: 'move', rel: 1 }, s: { c: 'move', rel: 2 }, a: { c: 'move', rel: 3 }, q: { c: 'turn', by: -1 }, e: { c: 'turn', by: 1 }, arrowup: { c: 'move', rel: 0 }, arrowdown: { c: 'move', rel: 2 }, arrowleft: { c: 'turn', by: -1 }, arrowright: { c: 'turn', by: 1 }, ' ': { c: 'use' }, f: { c: 'throw' }, r: { c: 'drop' }, l: { c: 'lamp' }, z: { c: 'pitch' }, x: { c: 'wave' }, c: { c: 'sound' }, v: { c: 'pulse' }, 1: { c: 'slot', i: 0 }, 2: { c: 'slot', i: 1 }, 3: { c: 'slot', i: 2 } };
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return; const key = e.key.toLowerCase();
   if (key === 'h' && playing) return showHint(); if (key === 'escape' && playing) return menu();
@@ -363,7 +383,7 @@ function menu() { save(); playing = false; queue = []; $('continue').hidden = !l
 function play(next: State) { s = next; queue = []; snap = true; build(); $('title').hidden = $('end').hidden = true; playing = true; wake(); (document.activeElement as HTMLElement)?.blur(); }
 $('continue').addEventListener('click', () => play(load() ?? newGame()));
 $('new').addEventListener('click', () => play(newGame())); $('again').addEventListener('click', () => play(newGame()));
-$('skip1').addEventListener('click', () => play(newGame(1))); $('skip2').addEventListener('click', () => play(newGame(2))); $('skip3').addEventListener('click', () => play(newGame(3)));
+$('skip1').addEventListener('click', () => play(newGame(1))); $('skip2').addEventListener('click', () => play(newGame(2))); $('skip3').addEventListener('click', () => play(newGame(3))); $('skip4').addEventListener('click', () => play(newGame(4)));
 function finish() { const t = Math.round(s.tick / TPS); $('time').textContent = `${Math.floor(t / 60)} min ${t % 60} s`; save(); setTimeout(() => { if (s.won) { playing = false; $('end').hidden = false; $('again').focus(); } }, 1200); }
 
 // ---------- panel ----------
@@ -377,9 +397,10 @@ const ICON: Record<Kind, string> = {
   tonic: '<path d="M20 8h8v5h-8z" fill="#b98a55"/><path d="M21 13h6v6l6 6v15H15V25l6-6z" fill="#3fa38c"/><path d="M15 28h18v7H15z" fill="#efe3c6"/>',
   resonator: '<path d="M6 18h20v14H6z" fill="#b98a55"/><path d="M26 22l16-8v22l-16-8z" fill="#e0b060"/><path d="M10 8h3v10h-3zM16 5h3v13h-3zM22 2h3v16h-3z" fill="#b8613a"/>',
   clapper: '<path d="M10 12l3-3 17 17-3 3z" fill="#85827b"/><circle cx="33" cy="32" r="8" fill="#a9a59c"/><circle cx="10" cy="10" r="4" fill="none" stroke="#e0b060" stroke-width="3"/>',
+  reed: '<path d="M22 6h4v30h-4z" fill="#b8613a"/>',
   cog: '<circle cx="24" cy="24" r="14" fill="none" stroke="#c8923f" stroke-width="7" stroke-dasharray="7.330 7.330"/><circle cx="24" cy="24" r="9" fill="none" stroke="#c8923f" stroke-width="7"/>',
 };
-const NAME: Record<Kind, string> = { lantern: 'Shutter lamp', ballast: 'Iron ballast', coal: 'Coal brick', cork: 'Cork float', cog: 'Brass cog', hook: 'Boathook', key: 'Keeper\u2019s key', tonic: 'Brine tonic', resonator: 'Resonator', clapper: 'Bell clapper' };
+const NAME: Record<Kind, string> = { lantern: 'Shutter lamp', ballast: 'Iron ballast', coal: 'Coal brick', cork: 'Cork float', cog: 'Brass cog', hook: 'Boathook', key: 'Keeper\u2019s key', tonic: 'Brine tonic', resonator: 'Resonator', clapper: 'Bell clapper', reed: 'Reed' };
 const MOOD: Record<Mode, string> = { wander: 'It wanders', search: 'It is searching', hunt: 'It is hunting you', lured: 'It is after the lamp', bite: 'It is about to bite', rest: 'It is recovering', feed: 'It is feeding: strike', dead: 'It is dead' };
 const GLYPH = ['M2 10q6.500-16 13 0t13 0', 'M2 16V4h9v12h9V4h8', 'M2 16L14 4v12L26 4v12'], PITCHES = ['low', 'middle', 'high'];
 let drawn = '';
@@ -394,9 +415,9 @@ function panel() {
     $('foe').textContent = MOOD[s.foe.mode];
   }
   const res = s.items.some(i => i.kind === 'resonator' && i.where === 'carried');
-  const key = [res, s.pitch, s.wave, s.lampOpen, !!s.foe, s.level, s.hand, s.bag, s.msg, s.health, s.dir].join('|'); if (key === drawn) return; drawn = key;
+  const key = [res, s.pulse, s.pulseOn, s.pitch, s.wave, s.lampOpen, !!s.foe, s.level, s.hand, s.bag, s.msg, s.health, s.dir].join('|'); if (key === drawn) return; drawn = key;
   $('tide').hidden = !hasTide(s); $('foe').hidden = !s.foe; $('reso').hidden = !res; $('pitch').textContent = 'Pitch: ' + PITCHES[s.pitch];
-  $('wave').innerHTML = `Shape: <svg viewBox="0 0 30 20" aria-hidden="true"><path d="${GLYPH[s.wave]}"/></svg>`; $('wave').setAttribute('aria-label', 'Shape: ' + SHAPE[s.wave]); $('lamp').textContent = s.lampOpen ? 'Shut lamp' : 'Open lamp'; $('where').textContent = LEVELS[s.level].name;
+  $('wave').innerHTML = `Shape: <svg viewBox="0 0 30 20" aria-hidden="true"><path d="${GLYPH[s.wave]}"/></svg>`; $('wave').setAttribute('aria-label', 'Shape: ' + SHAPE[s.wave]); $('pulse').hidden = !s.pulseOn; $('pulse').textContent = 'Pulse: ' + ['burst', 'hold', 'echo'][s.pulse]; $('lamp').textContent = s.lampOpen ? 'Shut lamp' : 'Open lamp'; $('where').textContent = LEVELS[s.level].name;
   const slot = (id: number, empty: string) => { const it = itemOf(s, id); return it ? `<svg viewBox="0 0 48 48" aria-hidden="true">${ICON[it.kind]}</svg><span>${NAME[it.kind]}${it.kind === 'lantern' && !s.lampOpen ? ' (shut)' : ''}</span>` : `<span class="e">${empty}</span>`; };
   $('hand').innerHTML = slot(s.hand, 'Empty hand'); s.bag.forEach((b, i) => { $('bag' + i).innerHTML = slot(b, 'Satchel ' + (i + 1)); });
   $('msg').textContent = s.msg; $('health').setAttribute('aria-label', `Health ${s.health} of 3`); [...$('health').children].forEach((v, i) => v.classList.toggle('on', i < s.health));
@@ -456,6 +477,10 @@ function frame(now: number) {
     b.legs.forEach((l, i) => { l.rotation.y = go && !calm ? Math.sin(t * (f.mode === 'wander' ? 7 : 13) + i * 2.1) * .3 : 0; });
     b.light.intensity = ease(b.light.intensity, dead ? 0 : f.mode === 'hunt' || f.mode === 'bite' ? 7 : f.mode === 'feed' ? 9 : 3, .1);
   }
+  for (const o of B.shutters) o.position.y = H / 2 + s.shut * (H - .3);
+  if (B.pad) B.pad.position.y = ease(B.pad.position.y, at(s.x, s.y) === 'U' ? -.02 : .06, .2);
+  if (B.chime) { B.chime.mat.emissiveIntensity = ease(B.chime.mat.emissiveIntensity, s.chime ? 2.4 + (calm ? 0 : Math.sin(t * 14) * .5) : .3, .08); B.chime.light.intensity = ease(B.chime.light.intensity, s.chime ? 10 : 2, .08); }
+  echoRing.visible = !!s.echo; if (s.echo) { echoRing.position.set(s.echo.x * S, .07, s.echo.y * S); echoRing.scale.setScalar(calm ? 1 : .6 + (s.echo.t % 20) / 40); }
   B.blocks.forEach((m, i) => { const b = s.blocks[i]; if (!b) return; m.position.x = ease(m.position.x, b.x * S, calm ? 1 : .18); m.position.z = ease(m.position.z, b.y * S, calm ? 1 : .18); m.position.y = ease(m.position.y, b.sunk ? -.84 : .85, calm ? 1 : .14); });
   for (const [k, o] of B.cracks) o.visible = !s.cut.includes(k); for (const [k, o] of B.panes) o.visible = !s.cut.includes(k);
   M.fall.opacity = ease(M.fall.opacity, s.still > 0 ? .16 : .85, .1); if (s.still <= 0 && !calm) fallTex.offset.y = t * 1.6 % 1;

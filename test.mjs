@@ -76,7 +76,26 @@ tune(0, 2); sing(); assert(walk([16, 3])); face(1); use(); assert.equal(kind('cl
 tune(2, 1); sing(); assert.equal(s.cut.length, 1); tune(2, 2); sing(); use(); assert.equal(kind('clapper').where, 'carried');
 assert(walk([12, 3], [12, 5])); assert(!walk([12, 6]), 'falling water blocks the way'); face(2); tune(1, 2); sing(); assert.equal(s.still, 0);
 tune(1, 0); sing(); assert(s.still > 0); assert(walk([12, 11])); face(2); use(); assert(s.bellRung); until(() => s.door === 1, 'bell door');
-assert(walk([12, 10], [16, 10])); assert(s.won);
+assert(walk([12, 10], [16, 10])); until(() => s.level === 4, 'stair to the Quiet');
+
+// ---- Level 5: pulse, and a creature that hears ----
+const pulse = n => { while (s.pulse !== n) act({ c: 'pulse' }); };
+act({ c: 'pulse' }); assert.equal(s.pulse, 0, 'no pulse control before the reed');
+assert(walk([3, 2], [2, 2])); face(0); use(); assert(s.pulseOn); assert.equal(kind('reed').where, 'used');
+assert(walk([3, 2])); assert(!walk([4, 2]), 'the shutter is down'); face(1); tune(0, 2); pulse(1); sing(); assert.equal(s.cut.length, 0, 'the shutter stops a note');
+assert(walk([3, 4], [1, 4])); wait(12); assert.equal(s.shut, 1, 'the plate lifts the shutter'); assert(walk([2, 4])); wait(12); assert.equal(s.shut, 0, 'and only while you stand on it');
+assert(walk([3, 4], [3, 2])); face(1); pulse(2); sing(); assert(s.echo); assert.equal(s.cut.length, 0); assert(walk([3, 4], [1, 4]));
+until(() => s.cut.length === 1, 'the echo breaks the wall'); assert(s.latch); assert.equal(s.foe.seenX, 3, 'and the Hark hears it');
+until(() => s.foe.x === 3 && s.foe.y === 2, 'it comes to the noise'); until(() => s.foe.x >= 7, 'then wanders back'); assert.equal(s.health, 3, 'two tiles away is safe');
+Object.assign(s.foe, { x: 10, y: 5, mode: 'rest', t: -400, seenX: -1 }); assert(walk([3, 4], [3, 2], [7, 2], [7, 3], [9, 3])); face(1);
+tune(2, 0); pulse(0); sing(); assert(!s.chime, 'a burst falls short'); assert(s.msg.includes('staying power'));
+tune(2, 2); pulse(1); sing(); assert(!s.chime, 'the chime will not be cut'); tune(2, 0); sing(); assert(s.chime); assert.equal(s.foe.seenX, 9);
+until(() => s.door === 1, 'chime door'); assert(walk([9, 7])); assert(s.won);
+
+// A sine soothes it; a held push slides a block all the way
+s = newGame(4); Object.assign(s, { x: 8, y: 3, dir: 1 }); Object.assign(s.foe, { x: 10, y: 3, mode: 'wander', t: 0 }); tune(0, 0); sing(); assert(s.foe.mode === 'rest' && s.foe.t < 0, 'lulled');
+wait(60); assert.equal(s.health, 3);
+s = newGame(3); s.pulseOn = true; s.items.find(i => i.kind === 'resonator').where = 'carried'; Object.assign(s, { x: 4, y: 2, dir: 1 }); tune(0, 1); pulse(1); sing(); assert(s.blocks[0].sunk, 'slid into the shaft in one note');
 s = newGame(3); Object.assign(s, { x: 12, y: 5, still: 30 }); wait(1); assert(walk([12, 6])); wait(40); assert.deepEqual([s.x, s.y, s.health], [12, 5, 3], 'the water washes you back unhurt');
 
 // Its shell holds from the front, and a feed always ends

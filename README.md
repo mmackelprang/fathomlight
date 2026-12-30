@@ -2,7 +2,7 @@
 
 An original steampunk dungeon crawler for the browser. A salvage crew descends a lighthouse built downward into the sea, one grid step at a time, while the machinery around them runs in real time.
 
-**Status:** playable demo with four levels. In the Lamp Room you wake the machinery; in the Tide Stair you work around, and then control, a tide that floods the channels every 20 seconds; in the Keeper's Quarters you face the Lanternjaw, which hunts by light, so your lamp is both a risk and the best bait you have; in the Bell Foundry a hand resonator moves stone, water and glass, depending on the pitch and waveform you set. Progress saves in your browser.
+**Status:** playable demo with five levels. In the Lamp Room you wake the machinery; in the Tide Stair you work around, and then control, a tide that floods the channels every 20 seconds; in the Keeper's Quarters you face the Lanternjaw, which hunts by light, so your lamp is both a risk and the best bait you have; in the Bell Foundry a hand resonator moves stone, water and glass, depending on the pitch and waveform you set; in the Quiet the resonator gains a pulse control (burst, hold, echo), and a blind creature called the Hark comes to whatever it hears. Progress saves in your browser.
 
 ## Run it
 
@@ -25,7 +25,7 @@ Then open the address it prints. Three.js and the fonts load from public CDNs, s
 | R | Put down |
 | 1 to 3 | Swap hand with satchel |
 | L | Open or shut the lamp |
-| Z, X | Change the resonator's pitch and waveform |
+| Z, X, V | Change the resonator's pitch, waveform and pulse |
 | C | Sound the resonator |
 | H | Hint |
 | Esc | Menu |
@@ -42,8 +42,8 @@ On-screen buttons and clicking objects work too.
 
 ## Planned
 
-1. Resonance, part two: pulse (burst, sustain, echo), and notes that creatures can hear
-2. Crew, more creatures and more levels
+1. A crew of three, each with a special ability
+2. More creatures and more levels
 
 ## License
 
