@@ -4,16 +4,18 @@ import type { Kind, FixtureId } from './levels.js';
 export const TPS = 20;
 export const DX = [0, 1, 0, -1];
 export const DY = [-1, 0, 1, 0];
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export interface Item { id: number; kind: Kind; x: number; y: number; where: 'floor' | 'carried' | 'air' | 'chute' | 'used' | 'well'; dir: number; left: number; t: number }
 export type Cmd =
   | { c: 'move'; rel: 0 | 1 | 2 | 3 } | { c: 'turn'; by: 1 | -1 }
   | { c: 'use' } | { c: 'fixture'; id: FixtureId } | { c: 'grab'; id: number }
-  | { c: 'throw' } | { c: 'drop' } | { c: 'slot'; i: number };
-export type Ev = 'step' | 'wade' | 'bump' | 'turn' | 'grab' | 'drop' | 'throw' | 'land' | 'clank' | 'gate' | 'valve' | 'fire' | 'vent' | 'burn' | 'swept' | 'splash' | 'tick' | 'lever' | 'lift' | 'level' | 'win';
+  | { c: 'throw' } | { c: 'drop' } | { c: 'slot'; i: number } | { c: 'lamp' };
+export type Ev = 'step' | 'wade' | 'bump' | 'turn' | 'grab' | 'drop' | 'throw' | 'land' | 'clank' | 'gate' | 'valve' | 'fire' | 'vent' | 'burn' | 'swept' | 'splash' | 'tick' | 'lever' | 'lift' | 'level' | 'win' | 'lamp' | 'swing' | 'hit' | 'skid' | 'snarl' | 'bitten' | 'feed' | 'prowl' | 'slain' | 'drink';
+export type Mode = 'wander' | 'search' | 'hunt' | 'lured' | 'bite' | 'rest' | 'feed' | 'dead';
+export interface Foe { x: number; y: number; dir: number; hp: number; mode: Mode; t: number; seenX: number; seenY: number; way: number }
 
-export const WEIGHT: Record<Kind, number> = { lantern: 1, coal: 1, ballast: 3, cork: 1, cog: 1 };
+export const WEIGHT: Record<Kind, number> = { lantern: 1, coal: 1, ballast: 3, cork: 1, cog: 1, hook: 1, key: 1, tonic: 1 };
 export const TARGET = 7;
 const CHUTE = { x: 1, y: 4 };
 
@@ -24,29 +26,44 @@ export const HOLD = 12 * TPS;
 export const WADE = 0.2, SWEEP = 0.32;
 const WADE_COOL = 14;
 
+// ---- the Lanternjaw ----
+export const FOE_HP = 6, FEED = 5 * TPS, WINDUP = 12;
+/** How far it notices you, in tiles walked, with the lamp open and with it shuttered. */
+export const SEE_LIGHT = 9, SEE_DARK = 1, SEE_BAIT = 14;
+const PACE: Partial<Record<Mode, number>> = { wander: 14, search: 11, hunt: 8, lured: 8 };
+
 const initial = () => ({
   v: SAVE_VERSION, tick: 0, level: 0, x: 0, y: 0, dir: 0, dryX: 0, dryY: 0, cool: 0, health: 3,
   hand: -1, bag: [-1, -1, -1], items: [] as Item[],
   gate: 0, door: 0, gateOpen: false, doorOpen: false,
   lit: false, a: 0, b: 0, pressure: 0, steady: 0,
   phase: 0, hold: 0, cogFitted: false, sawTide: false,
+  lampOpen: true, swing: 0, foe: null as Foe | null,
   leaving: 0, won: false, msg: '', ev: [] as Ev[],
 });
 export type State = ReturnType<typeof initial>;
 
-export function newGame(level = 0): State { const s = initial(); enter(s, level); if (level) giveLamp(s); return s; }
+export function newGame(level = 0): State { const s = initial(); if (level) giveLamp(s); enter(s, level); return s; }
+/** Accept a save from this version or an older one, or return null. */
+export function revive(d: any): State | null {
+  if (!d || !(d.v === 2 || d.v === SAVE_VERSION) || !Array.isArray(d.items) || !LEVELS[d.level] || d.won) return null;
+  return { ...initial(), ...d, v: SAVE_VERSION };
+}
 function giveLamp(s: State) { s.items.push({ id: 0, kind: 'lantern', x: 0, y: 0, where: 'carried', dir: 0, left: 0, t: 0 }); s.bag[0] = 0; }
 function enter(s: State, n: number) {
   const L = LEVELS[n], keep = new Set([s.hand, ...s.bag]);
   s.items = s.items.filter(i => keep.has(i.id));
   for (const i of L.items) s.items.push({ ...i, where: 'floor', dir: 0, left: 0, t: 0 });
-  Object.assign(s, { level: n, ...L.start, dryX: L.start.x, dryY: L.start.y, cool: 0, health: 3, gate: 0, door: 0, gateOpen: false, doorOpen: false, lit: false, a: 0, b: 0, pressure: 0, steady: 0, phase: TIDE_PERIOD * .72, hold: 0, cogFitted: false, sawTide: false, leaving: 0, msg: L.intro });
+  Object.assign(s, { level: n, ...L.start, dryX: L.start.x, dryY: L.start.y, cool: 0, health: 3, gate: 0, door: 0, gateOpen: false, doorOpen: false, lit: false, a: 0, b: 0, pressure: 0, steady: 0, phase: TIDE_PERIOD * .72, hold: 0, cogFitted: false, sawTide: false, swing: 0, leaving: 0, msg: L.intro });
+  s.foe = L.foe ? { x: L.foe.x, y: L.foe.y, dir: L.foe.dir, hp: FOE_HP, mode: 'wander', t: 0, seenX: -1, seenY: -1, way: 0 } : null;
+  // Down here the lamp is needed, so anyone who left theirs behind finds a spare.
+  if (L.foe && !keep.has(0)) s.items.push({ id: 0, kind: 'lantern', x: L.start.x, y: L.start.y - 1, where: 'floor', dir: 0, left: 0, t: 0 });
 }
 
 export const cellAt = (s: State, x: number, y: number) => LEVELS[s.level].map[y]?.[x] ?? '#';
 export function solid(s: State, x: number, y: number) {
   const c = cellAt(s, x, y);
-  return c === '#' || c === 'O' || c === 'W' || (c === 'G' && s.gate < 1) || (c === 'D' && s.door < 1);
+  return c === '#' || c === 'O' || c === 'W' || (c === 'G' && s.gate < 1) || ((c === 'D' || c === 'K') && s.door < 1);
 }
 export const hasTide = (s: State) => LEVELS[s.level].map.some(r => r.includes('~'));
 /** Water height, 0 at dead low tide to 1 at high. */
@@ -55,6 +72,8 @@ export const rising = (s: State) => s.phase < TIDE_PERIOD / 2;
 /** Jets fire in a wave across the row, each on for 1.5 s of every 4 s. */
 export const jetOn = (s: State, x: number) => s.lit && (s.tick + x * 12) % 80 < 30;
 export const itemOf = (s: State, id: number) => s.items.find(i => i.id === id);
+const foeAt = (s: State, x: number, y: number) => !!s.foe && s.foe.hp > 0 && s.foe.x === x && s.foe.y === y;
+const lampLit = (s: State) => s.lampOpen && itemOf(s, 0)?.where === 'carried';
 const ahead = (s: State) => ({ x: s.x + DX[s.dir], y: s.y + DY[s.dir] });
 
 /** A nudge for whatever the player still has to do. */
@@ -65,6 +84,13 @@ export function hint(s: State): string {
     if (!s.lit) return has('coal') ? 'Hold the coal in your hand, face the firebox and use it.' : 'The gate on the east side is open. The boiler beyond it needs fuel.';
     if (!s.doorOpen) return 'One pip adds one, two pips add two. Turn both valves until the needle rests in the red band at 7.';
     return 'Go through the south door. Watch one jet, and step through just after it drops.';
+  }
+  if (s.foe) {
+    if (s.doorOpen) return 'The east door is open. The stair is just beyond it.';
+    if (has('key')) return 'Hold the key in your hand, face the locked door at the east end of the south hall, and use it.';
+    if (s.foe.hp <= 0) return 'The way is clear. Search the north-east room for a key.';
+    if (!has('hook')) return 'It comes to light. Shutter the lamp and it can barely find you. There is something useful in the north-west room.';
+    return 'Its shell turns a blade from the front. Leave the open lamp on the floor as bait, step back, and strike while it feeds. Or slip past in the dark to the north-east room.';
   }
   if (!s.gateOpen) {
     if (s.items.some(i => i.where === 'well')) return 'The float is in the well. Wait for high tide to lift it.';
@@ -78,6 +104,7 @@ export function hint(s: State): string {
 function grab(s: State, it: Item) {
   const a = ahead(s), near = (it.x === s.x && it.y === s.y) || (it.x === a.x && it.y === a.y);
   if (it.where !== 'floor' || !near) { s.msg = 'Too far away to reach.'; return; }
+  if (s.foe?.mode === 'feed' && foeAt(s, it.x, it.y)) { s.msg = 'It has that clamped in its jaw.'; return; }
   if (cellAt(s, it.x, it.y) === '~' && tide(s) > SWEEP) { s.msg = 'It is under the water. Wait for the tide to fall.'; return; }
   if (s.hand >= 0) {
     const free = s.bag.indexOf(-1);
@@ -88,6 +115,7 @@ function grab(s: State, it: Item) {
   s.msg = {
     lantern: 'A shutter lamp, still warm.', ballast: 'Iron ballast. Heavy enough to hold something down.', coal: 'A pressed coal brick, stamped with an anchor.',
     cork: 'A cork float in copper bands. It wants to rise.', cog: 'A brass cog with a square hole. It has been filed to fit something.',
+    hook: 'A boathook, long and sharp. It needs a soft place to land.', key: 'The keeper\u2019s key, with a wave cut into its bow.', tonic: 'Brine tonic. Hold it and use it to heal.',
   }[it.kind];
 }
 
@@ -133,7 +161,8 @@ function land(s: State, h: Item) {
 }
 function hurt(s: State, ev: Ev, msg: string) {
   s.health--; s.cool = 8; s.ev.push(ev); s.msg = msg;
-  if (s.health <= 0) { const b = s.level === 0 ? { x: 9, y: 5 } : LEVELS[s.level].start; s.health = 3; s.x = s.dryX = b.x; s.y = s.dryY = b.y; s.msg = 'You come to somewhere dry, battered but breathing.'; }
+  if (s.health <= 0) { const b = s.level === 0 ? { x: 9, y: 5 } : LEVELS[s.level].start; s.health = 3; if (s.foe && s.foe.hp > 0) { const L = LEVELS[s.level].foe!; Object.assign(s.foe, { x: L.x, y: L.y, dir: L.dir, mode: 'wander', t: 0, seenX: -1, way: 0 }); }
+    s.x = s.dryX = b.x; s.y = s.dryY = b.y; s.msg = 'You come to somewhere dry, battered but breathing.'; }
 }
 
 export function step(s: State, cmds: Cmd[]) {
@@ -145,13 +174,15 @@ export function step(s: State, cmds: Cmd[]) {
     return;
   }
   if (s.cool > 0) s.cool--;
+  if (s.swing > 0) s.swing--;
   for (const k of cmds) {
     if (k.c === 'turn') { s.dir = (s.dir + k.by + 4) % 4; s.ev.push('turn'); }
     else if (k.c === 'move') {
       if (s.cool > 0) continue;
       const d = (s.dir + k.rel) % 4, nx = s.x + DX[d], ny = s.y + DY[d], c = cellAt(s, nx, ny);
       if (c === 'W') { s.msg = 'A narrow well. A switch hangs above the water, out of reach of the highest tide.'; s.ev.push('bump'); }
-      else if (solid(s, nx, ny)) s.ev.push('bump');
+      else if (foeAt(s, nx, ny)) s.ev.push('bump');
+      else if (solid(s, nx, ny)) { s.ev.push('bump'); if (c === 'K') s.msg = 'Locked. The plate is engraved with a wave.'; }
       else if (c === 'P') { s.msg = 'An open shaft. Too wide to cross, but not too wide to throw across.'; s.ev.push('bump'); }
       else if (c === '~' && cellAt(s, s.x, s.y) !== '~' && tide(s) > WADE) { s.msg = 'Too deep to wade. Wait for the tide to fall.'; s.ev.push('bump'); }
       else { const wet = c === '~' || cellAt(s, s.x, s.y) === '~'; s.x = nx; s.y = ny; s.cool = wet ? WADE_COOL : 4; s.ev.push(wet ? 'wade' : 'step'); }
@@ -160,12 +191,26 @@ export function step(s: State, cmds: Cmd[]) {
     else if (k.c === 'throw') release(s, true);
     else if (k.c === 'drop') release(s, false);
     else if (k.c === 'slot') { const t = s.bag[k.i]; s.bag[k.i] = s.hand; s.hand = t; }
+    else if (k.c === 'lamp') {
+      if (itemOf(s, 0)?.where !== 'carried') s.msg = 'You are not carrying a lamp.';
+      else { s.lampOpen = !s.lampOpen; s.ev.push('lamp'); s.msg = s.lampOpen ? 'The shutter opens. You can see, and be seen.' : 'The shutter closes. You keep to the dark.'; }
+    }
     else {
+      const held = itemOf(s, s.hand);
       const a = ahead(s), f = LEVELS[s.level].fixtures.find(q => q.x === s.x && q.y === s.y && q.dir === s.dir);
       const it = s.items.find(i => i.where === 'floor' && ((i.x === s.x && i.y === s.y) || (i.x === a.x && i.y === a.y)));
-      if (f) fixture(s, f.id);
+      if (foeAt(s, a.x, a.y)) strike(s, held);
+      else if (f) fixture(s, f.id);
+      else if (cellAt(s, a.x, a.y) === 'K' && !s.doorOpen) {
+        if (held?.kind === 'key') { held.where = 'used'; s.hand = -1; s.doorOpen = true; s.ev.push('gate'); s.msg = 'The key turns, and the door sinks into the floor.'; }
+        else s.msg = 'Locked. It wants a key in your hand.';
+      }
       else if (cellAt(s, a.x, a.y) === 'W' && itemOf(s, s.hand)?.kind === 'cork') release(s, false);
-      else if (it) grab(s, it); else s.msg = 'Nothing here to use.';
+      else if (it) grab(s, it);
+      else if (held?.kind === 'tonic') {
+        if (s.health >= 3) s.msg = 'You are not hurt. Save it.';
+        else { held.where = 'used'; s.hand = -1; s.health = 3; s.ev.push('drink'); s.msg = 'It tastes of rust and lemons. You feel whole again.'; }
+      } else s.msg = 'Nothing here to use.';
     }
   }
   for (const h of s.items) {
@@ -178,14 +223,16 @@ export function step(s: State, cmds: Cmd[]) {
       h.where = 'floor'; h.x = CHUTE.x; h.y = CHUTE.y; s.ev.push('land'); s.msg = 'Something clatters out of the return chute in the lamp room.';
     }
   }
-  if (s.level === 0) boiler(s); else tides(s);
+  if (s.level === 0) boiler(s); else if (hasTide(s)) tides(s);
+  if (s.foe) prowl(s, s.foe);
   if (s.gateOpen) s.gate = Math.min(1, s.gate + 1 / 30);
   if (s.doorOpen) s.door = Math.min(1, s.door + 1 / 30);
 
   const c = cellAt(s, s.x, s.y);
   if (c !== '~') { s.dryX = s.x; s.dryY = s.y; }
   if (c === 'L') { s.leaving = 1; s.ev.push('lift'); s.msg = 'The lift drops toward the sound of water.'; }
-  if (c === 'X') { s.won = true; s.ev.push('win'); s.msg = 'Dry stone, and a stair going down.'; }
+  if (c === 'X' && s.level < LEVELS.length - 1) { s.leaving = 1; s.ev.push('lift'); s.msg = 'Dry stone, and a stair going down into the dark.'; }
+  else if (c === 'X') { s.won = true; s.ev.push('win'); s.msg = 'Another stair, and the smell of hot metal below.'; }
 }
 
 function boiler(s: State) {
@@ -205,4 +252,52 @@ function tides(s: State) {
   if (!s.sawTide && h <= WADE) { s.sawTide = true; s.msg = 'The channels have drained. You could wade now.'; }
   if (!s.gateOpen && h > .85 && s.items.some(i => i.where === 'well')) { s.gateOpen = true; s.ev.push('gate'); s.msg = 'The float rises and strikes the switch. The gate beside the well winds open.'; }
   if (cellAt(s, s.x, s.y) === '~' && h > SWEEP) { s.x = s.dryX; s.y = s.dryY; hurt(s, 'swept', 'The tide takes your feet and throws you back where you came in.'); }
+}
+
+/** Tiles walked from a start tile to everywhere reachable. */
+function distances(s: State, x: number, y: number) {
+  const d = new Map<string, number>([[x + ',' + y, 0]]), q: [number, number][] = [[x, y]];
+  for (let i = 0; i < q.length; i++) { const [cx, cy] = q[i], n = d.get(cx + ',' + cy)! + 1; for (let k = 0; k < 4; k++) { const nx = cx + DX[k], ny = cy + DY[k], key = nx + ',' + ny; if (!d.has(key) && !solid(s, nx, ny)) { d.set(key, n); q.push([nx, ny]); } } }
+  return (px: number, py: number) => d.get(px + ',' + py) ?? 99;
+}
+function strike(s: State, held: Item | undefined) {
+  const f = s.foe!;
+  if (s.swing > 0) return;
+  if (held?.kind !== 'hook') { s.msg = 'Not with that. Its shell is thick copper.'; return; }
+  s.swing = 20; s.ev.push('swing');
+  if (f.mode !== 'feed' && f.dir !== s.dir) { s.ev.push('skid'); s.msg = 'The hook skids off its shell. Strike from behind, or while it feeds.'; return; }
+  f.hp -= 2; s.ev.push('hit'); s.msg = 'The hook bites deep between the plates.';
+  if (f.hp <= 0) { f.mode = 'dead'; f.t = 0; s.ev.push('slain'); s.msg = 'The Lanternjaw folds its legs and goes still. Its glow fades.'; }
+}
+function prowl(s: State, f: Foe) {
+  f.t++;
+  if (f.hp <= 0) return;
+  const lamp = itemOf(s, 0);
+  if (f.mode === 'feed') {
+    if (f.t >= FEED) { s.lampOpen = false; f.mode = 'wander'; f.t = 0; f.seenX = -1; s.ev.push('lamp'); s.msg = 'It snaps the lamp shut and loses interest.'; }
+    return;
+  }
+  if (f.mode === 'bite') {
+    if (f.t < WINDUP) return;
+    f.mode = 'rest'; f.t = 0;
+    if (s.x === f.x + DX[f.dir] && s.y === f.y + DY[f.dir]) hurt(s, 'bitten', 'The jaw slams shut on you. Get clear, or give it something brighter to chase.');
+    return;
+  }
+  if (f.mode === 'rest') { if (f.t < 24) return; f.mode = 'wander'; f.t = 0; }
+
+  const from = distances(s, f.x, f.y), near = from(s.x, s.y), L = LEVELS[s.level].foe!;
+  let tx: number, ty: number, mode: Mode;
+  if (lamp?.where === 'floor' && s.lampOpen && from(lamp.x, lamp.y) <= SEE_BAIT) { mode = 'lured'; tx = lamp.x; ty = lamp.y; f.seenX = -1; }
+  else if (near <= (lampLit(s) ? SEE_LIGHT : SEE_DARK)) { mode = 'hunt'; tx = f.seenX = s.x; ty = f.seenY = s.y; }
+  else if (f.seenX >= 0 && (f.x !== f.seenX || f.y !== f.seenY)) { mode = 'search'; tx = f.seenX; ty = f.seenY; }
+  else { f.seenX = -1; mode = 'wander'; if (f.x === L.patrol[f.way][0] && f.y === L.patrol[f.way][1]) f.way = (f.way + 1) % L.patrol.length; [tx, ty] = L.patrol[f.way]; }
+  if (mode === 'hunt' && f.mode !== 'hunt') { s.ev.push('snarl'); s.msg = lampLit(s) ? 'A copper jaw swings toward your light.' : 'It has bumped into you in the dark!'; }
+  f.mode = mode;
+  if (mode === 'lured' && f.x === tx && f.y === ty) { f.mode = 'feed'; f.t = 0; s.ev.push('feed'); s.msg = 'It clamps down on the lamp and gulps at the light. Now!'; return; }
+
+  const to = distances(s, tx, ty), here = to(f.x, f.y), d = [f.dir, 0, 1, 2, 3].find(k => to(f.x + DX[k], f.y + DY[k]) < here);
+  if (d === undefined) return;
+  const nx = f.x + DX[d], ny = f.y + DY[d];
+  if (nx === s.x && ny === s.y) { f.dir = d; f.mode = 'bite'; f.t = 0; s.ev.push('snarl'); return; }
+  if (f.t >= PACE[mode]!) { f.dir = d; f.x = nx; f.y = ny; f.t = 0; if (near < 9) s.ev.push('prowl'); }
 }

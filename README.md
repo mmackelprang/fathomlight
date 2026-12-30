@@ -2,7 +2,7 @@
 
 An original steampunk dungeon crawler for the browser. A salvage crew descends a lighthouse built downward into the sea, one grid step at a time, while the machinery around them runs in real time.
 
-**Status:** playable demo with two levels. In the Lamp Room you wake the machinery; in the Tide Stair you work around, and then control, a tide that floods the channels every 20 seconds. Progress saves in your browser.
+**Status:** playable demo with three levels. In the Lamp Room you wake the machinery; in the Tide Stair you work around, and then control, a tide that floods the channels every 20 seconds; in the Keeper's Quarters you face the Lanternjaw, which hunts by light, so your lamp is both a risk and the best bait you have. Progress saves in your browser.
 
 ## Run it
 
@@ -24,6 +24,7 @@ Then open the address it prints. Three.js and the fonts load from public CDNs, s
 | F | Throw |
 | R | Put down |
 | 1 to 3 | Swap hand with satchel |
+| L | Open or shut the lamp |
 | H | Hint |
 | Esc | Menu |
 
@@ -39,9 +40,8 @@ On-screen buttons and clicking objects work too.
 
 ## Planned
 
-1. First creature and combat
-2. Resonance: magic made by tuning pitch, waveform and pulse
-3. Crew and more levels
+1. Resonance: magic made by tuning pitch, waveform and pulse
+2. Crew, more creatures and more levels
 
 ## License
 

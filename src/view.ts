@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { DX, DY, TPS, TARGET, TIDE_PERIOD, HOLD, WADE, SAVE_VERSION, newGame, step, jetOn, itemOf, tide, rising, hasTide, hint } from './sim.js';
+import { DX, DY, TPS, TARGET, TIDE_PERIOD, HOLD, WADE, WINDUP, revive, newGame, step, jetOn, itemOf, tide, rising, hasTide, hint } from './sim.js';
 import { LEVELS } from './levels.js';
-import type { State, Cmd, Ev } from './sim.js';
+import type { State, Cmd, Ev, Mode } from './sim.js';
 import type { Kind, Fixture } from './levels.js';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -68,7 +68,7 @@ const M = {
   ceil: std(0x6a5038, .1, .95), brass: std(0xc8923f, .72, .34), copper: std(0xb8613a, .72, .38),
   iron: std(0x4b4d4e, .6, .55), dark: std(0x1c1613, .4, .8), red: std(0x9c2f20, .3, .5),
   glass: new THREE.MeshStandardMaterial({ color: 0xffdf9e, emissive: 0xc98a3a, emissiveIntensity: .5, depthWrite: false, transparent: true, opacity: .3, roughness: .08, metalness: .1 }),
-  glow: new THREE.MeshBasicMaterial({ color: 0xffd48a, toneMapped: false, fog: false }), brick: std(0xffffff, .05, .75, { map: brickTex, bumpMap: brickTex, bumpScale: 1.5 }), cork: std(0xb98a55, 0, .95),
+  glow: new THREE.MeshBasicMaterial({ color: 0xffd48a, toneMapped: false, fog: false }), brick: std(0xffffff, .05, .75, { map: brickTex, bumpMap: brickTex, bumpScale: 1.5 }), cork: std(0xb98a55, 0, .95), shell: std(0x7d5136, .65, .42), flesh: std(0x2c4440, .1, .6), bone: std(0xd9cda8, .1, .5), throat: new THREE.MeshBasicMaterial({ color: 0x6ff0d2, toneMapped: false }), sea: new THREE.MeshBasicMaterial({ color: 0x2b7f80 }),
   water: new THREE.MeshStandardMaterial({ color: 0x2c8f92, emissive: 0x0d4a50, emissiveIntensity: .7, transparent: true, opacity: .8, roughness: .16, metalness: .25, bumpMap: rippleTex, bumpScale: 3 }),
   fire: new THREE.MeshBasicMaterial({ color: 0x120a06 }),
 };
@@ -98,8 +98,9 @@ function mount(x: number, y: number, d: number, h: number) { const g = new THREE
 type Built = {
   spinning: { o: THREE.Object3D; v: number; steam: boolean }[]; puffs: { p: THREE.Sprite; x: number; f: number }[]; lamps: THREE.PointLight[];
   clickable: THREE.Object3D[]; items: Map<number, THREE.Group>; water: THREE.Mesh[]; hands: THREE.Object3D[]; wheels: THREE.Object3D[];
-  gate?: Leaf; door?: Leaf; plate?: THREE.Group; lift?: THREE.Group; needle?: THREE.Object3D; fireL?: THREE.PointLight; cog?: THREE.Object3D; lever?: THREE.Object3D;
+  gate?: Leaf; door?: Leaf; plate?: THREE.Group; lift?: THREE.Group; needle?: THREE.Object3D; fireL?: THREE.PointLight; cog?: THREE.Object3D; lever?: THREE.Object3D; foe?: Beast; bulb?: THREE.PointLight;
 };
+type Beast = { g: THREE.Group; jaw: THREE.Group; legs: THREE.Group[]; light: THREE.PointLight; yaw: number };
 type Leaf = { o: THREE.Group; w: THREE.Mesh };
 let B: Built;
 const BED = -.9, waterY = () => -.84 + tide(s) * .76;
@@ -110,15 +111,19 @@ const models: Record<Kind, () => THREE.Group> = {
   ballast() { const g = new THREE.Group(); add(g, cyl(.18, .34, 24, .23), M.iron, 0, .18); add(g, cyl(.235, .06, 24), M.red, 0, .1); add(g, ring(.09, .03), M.iron, 0, .43); return g; },
   coal() { const g = new THREE.Group(); add(g, box(.42, .2, .26), std(0x2b2724, .2, .5), 0, .11); add(g, box(.44, .05, .28), M.copper, 0, .11); return g; },
   cork() { const g = new THREE.Group(); add(g, cyl(.22, .32, 20), M.cork, 0, .17); for (const h of [.07, .27]) add(g, cyl(.228, .04, 20), M.copper, 0, h); add(g, cyl(.02, .22, 8), M.brass, 0, .42); add(g, new THREE.SphereGeometry(.045), M.red, 0, .54); return g; },
+  hook() { const g = new THREE.Group(); const p = new THREE.Group(); p.position.y = .08; p.rotation.y = .7; g.add(p); add(p, cyl(.028, 1.15, 10), M.cork, 0, 0, 0, 0, 0, Math.PI / 2); add(p, new THREE.ConeGeometry(.045, .24, 10), M.brass, .68, 0, 0, 0, 0, -Math.PI / 2); add(p, new THREE.TorusGeometry(.1, .022, 8, 16, 3.6), M.brass, .52, 0, .1, Math.PI / 2, 0, -1.2); return g; },
+  key() { const g = new THREE.Group(); add(g, ring(.11, .03), M.brass, -.2, .06, 0, Math.PI / 2); add(g, cyl(.024, .42, 10), M.brass, .1, .06, 0, 0, 0, Math.PI / 2); for (const q of [.2, .29]) add(g, box(.04, .04, .13), M.brass, q, .06, .07); return g; },
+  tonic() { const g = new THREE.Group(); add(g, cyl(.11, .26, 16), std(0x2f8f7c, .1, .15, { emissive: 0x0f5a4a, emissiveIntensity: .8 }), 0, .14); add(g, cyl(.04, .12, 12), M.glass, 0, .32); add(g, cyl(.05, .06, 12), M.cork, 0, .4); add(g, cyl(.115, .1, 16), M.bone, 0, .15); return g; },
   cog() { const g = new THREE.Group(); add(g, gearGeo(.24, 12), M.brass, 0, .1, 0, -1.1); return g; },
 };
 
 function build() {
   scene.remove(world); world.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
   world = new THREE.Group(); scene.add(world);
-  const L = LEVELS[s.level], wet = hasTide(s);
+  const L = LEVELS[s.level], wet = hasTide(s), dark = !!L.foe;
   B = { spinning: [], puffs: [], lamps: [], clickable: [], items: new Map(), water: [], hands: [], wheels: [] };
   sky.color.set(wet ? 0xbfe0d2 : 0xe6d2ae); (scene.fog as THREE.FogExp2).color.set(wet ? 0x14241f : 0x2a1d13); (scene.background as THREE.Color).set(wet ? 0x0f1a17 : 0x15100c);
+  sky.intensity = dark ? .42 : 1.9; if (dark) { (scene.fog as THREE.FogExp2).color.set(0x0b0d0d); (scene.background as THREE.Color).set(0x080909); }
   const wallG = new THREE.PlaneGeometry(S, H), tileG = new THREE.PlaneGeometry(S, S), sideG = new THREE.PlaneGeometry(S, .9);
 
   L.map.forEach((row, y) => [...row].forEach((c, x) => {
@@ -147,6 +152,7 @@ function build() {
     }
     if (c === 'O') greatLamp(x, y);
     if (c === 'G') B.gate = leaf(x, y, at(x, y - 1) === '#');
+    if (c === 'K') { B.door = leaf(x, y, at(x, y - 1) === '#'); B.door.o.userData.cmd = { c: 'use' }; B.clickable.push(B.door.o); }
     if (c === 'D') B.door = leaf(x, y, at(x, y - 1) === '#');
     if (c === 'T') { const g = B.plate = new THREE.Group(); g.position.set(x * S, 0, y * S); world.add(g); add(g, cyl(.72, .1, 32), M.brass, 0, .1); add(g, ring(.6, .04), M.red, 0, .16, 0, Math.PI / 2); }
     if (c === 'L') B.lift = cage(x, y);
@@ -159,7 +165,12 @@ function build() {
     if (c === 'X') { for (let i = 0; i < 4; i++) add(world, box(1.7, .3, .42), M.iron, x * S, -.1 - i * .2, y * S - .62 + i * .42); add(world, box(1.8, .02, 1.8), M.dark, x * S, .012, y * S); add(world, ring(.8, .05), M.brass, x * S, .05, y * S, Math.PI / 2); const l = new THREE.PointLight(0xffc27a, 7, 7, 1.4); l.position.set(x * S, 1.2, y * S); world.add(l); }
   }));
 
-  if (!wet) {
+  if (dark) {
+    ([[2, 10, 2], [13, 6, 0]] as [number, number, number][]).forEach(q => lampAt(...q));
+    for (const [x, y, d] of [[1, 8, 3], [6, 1, 0], [11, 1, 0], [6, 10, 2], [11, 10, 2], [14, 3, 1], [1, 3, 3]]) porthole(x, y, d);
+    for (const [x, y, d] of [[4, 6, 0], [2, 1, 0], [9, 1, 0], [9, 10, 2], [13, 1, 0]]) shelf(x, y, d);
+    gears(4, 9, 1, [[0, 0, .4, 1, M.brass]]); gears(8, 6, 0, []); B.foe = beast(); cage(L.start.x, L.start.y, true);
+  } else if (!wet) {
     ([[1, 1, 0], [5, 4, 1], [3, 6, 1], [7, 2, 3], [8, 5, 2], [8, 7, 0], [11, 9, 1]] as [number, number, number][]).forEach(q => lampAt(...q));
     gears(1, 2, 3, [[-.35, .1, .42, 1, M.brass], [.28, -.12, .28, -1, M.copper], [.2, .42, .2, 1, M.iron]]); gears(2, 1, 0, [[.1, .1, .4, 1, M.copper], [-.48, -.15, .24, -1, M.brass]]); gears(4, 1, 0, [[-.05, .05, .44, -1, M.brass], [.55, .25, .2, 1, M.iron]]);
     gears(11, 1, 1, [[0, .1, .5, 1, M.brass], [-.6, -.1, .22, -1, M.copper]], true); gears(7, 1, 0, [[0, 0, .46, 1, M.copper], [.6, .2, .24, -1, M.brass]], true); gears(7, 9, 3, [[0, 0, .5, 1, M.brass]], true);
@@ -173,7 +184,7 @@ function build() {
   L.fixtures.forEach(fixtureAt);
   for (const i of s.items) {
     const g = models[i.kind](); g.scale.setScalar(1.25); g.userData.cmd = { c: 'grab', id: i.id }; world.add(g); B.clickable.push(g); B.items.set(i.id, g);
-    if (i.id >= 0) { const l = new THREE.PointLight(0xffc27a, i.kind === 'lantern' ? 1.6 : .8, 2.4, 1.4); l.position.y = .7; g.add(l); }
+    if (i.id >= 0) { const l = new THREE.PointLight(0xffc27a, i.kind === 'lantern' ? 1.6 : .8, 2.4, 1.4); l.position.y = .7; g.add(l); if (i.kind === 'lantern') B.bulb = l; }
   }
 }
 
@@ -231,6 +242,31 @@ function fixtureAt(f: Fixture) {
     add(g, box(.42, .2, .04), M.brass, 0, .56, .03); for (let k = 0; k <= i; k++) add(g, new THREE.SphereGeometry(.045), M.dark, (k - i / 2) * .16, .56, .06); B.wheels[i] = w;
   }
 }
+function porthole(x: number, y: number, d: number) {
+  const g = mount(x, y, d, 1.35); add(g, ring(.3, .06), M.brass, 0, 0, .04); add(g, new THREE.CircleGeometry(.29, 32), M.sea, 0, 0, .03); for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; add(g, new THREE.SphereGeometry(.025, 8, 6), M.brass, Math.cos(a) * .3, Math.sin(a) * .3, .1); }
+  const l = new THREE.PointLight(0x4fc4bd, 2.2, 5, 1.4); l.position.z = .6; g.add(l);
+}
+function shelf(x: number, y: number, d: number) {
+  const g = mount(x, y, d, 0); add(g, box(1.5, 1.7, .06), M.dark, 0, .85, .03);
+  for (let r = 0; r < 4; r++) { add(g, box(1.5, .05, .28), M.cork, 0, .08 + r * .5, .14); if (r < 3) for (let i = 0; i < 9; i++) if (rnd() > .2) { const h = .24 + rnd() * .14; add(g, box(.1, h, .18), [M.red, M.copper, M.flesh, M.bone][rnd() * 4 | 0], -.62 + i * .155, .1 + r * .5 + h / 2, .13, 0, 0, (rnd() - .5) * .12); } }
+}
+/** The Lanternjaw: a crab-legged thing that grew into a cracked copper pressure shell. It faces -z. */
+function beast(): Beast {
+  const g = new THREE.Group(); world.add(g); g.userData.cmd = { c: 'use' }; B.clickable.push(g);
+  const dome = add(g, new THREE.SphereGeometry(.6, 28, 14, 0, 6.2832, 0, Math.PI / 2), M.shell, 0, .78); dome.scale.set(1, 1.05, 1.15);
+  const lip = add(g, ring(.6, .06), M.brass, 0, .78, 0, Math.PI / 2); lip.scale.y = 1.15;
+  for (let i = 0; i < 3; i++) add(g, new THREE.TorusGeometry(.61, .028, 8, 24, Math.PI), M.brass, 0, .78, (i - 1) * .3).scale.setScalar(i === 1 ? 1.05 : .9);
+  add(g, new THREE.SphereGeometry(.5, 20, 12), M.flesh, 0, .74, .06).scale.set(1, .5, 1.1);
+  for (const q of [-.27, .27]) { add(g, ring(.1, .03), M.brass, q, 1.1, -.56, -.5); add(g, new THREE.SphereGeometry(.085, 14, 10), M.dark, q, 1.1, -.54); add(g, new THREE.SphereGeometry(.03, 8, 6), M.throat, q, 1.11, -.62); }
+  add(g, new THREE.SphereGeometry(.2, 16, 12), M.throat, 0, .7, -.36);
+  for (let i = 0; i < 7; i++) { const a = (i - 3) * .3; add(g, new THREE.ConeGeometry(.045, .2, 6), M.bone, Math.sin(a) * .56, .7, -Math.cos(a) * .64, Math.PI); }
+  const jaw = new THREE.Group(); jaw.position.set(0, .66, .1); g.add(jaw);
+  const pan = add(jaw, new THREE.SphereGeometry(.56, 24, 10, 0, 6.2832, Math.PI / 2, Math.PI / 2), M.shell, 0, 0, -.1); pan.scale.set(1, .5, 1.2);
+  for (let i = 0; i < 8; i++) { const a = (i - 3.5) * .28; add(jaw, new THREE.ConeGeometry(.05, .24, 6), M.bone, Math.sin(a) * .52, .1, -.1 - Math.cos(a) * .62); }
+  const legs = Array.from({ length: 6 }, (_, i) => { const side = i % 2 ? 1 : -1, l = new THREE.Group(); l.position.set(side * .48, .66, ((i >> 1) - 1) * .38 + .08); g.add(l); add(l, cyl(.05, .46, 8), M.flesh, side * .17, .06, 0, 0, 0, side * -1.1); add(l, cyl(.045, .78, 8, .015), M.shell, side * .42, -.28, 0, 0, 0, Math.PI + side * -.16); return l; });
+  const light = new THREE.PointLight(0x6ff0d2, 3, 5, 1.4); light.position.set(0, .8, -.9); g.add(light);
+  const f = s.foe!; g.position.set(f.x * S, 0, f.y * S); return { g, jaw, legs, light, yaw: -f.dir * Math.PI / 2 };
+}
 const carry = new THREE.PointLight(0xffd6a0, 0, 13, 1.25); carry.position.set(.3, -.1, .1); cam.add(carry);
 
 // ---------- sound, synthesised ----------
@@ -243,21 +279,23 @@ const sfx: Record<Ev, () => void> = {
   wade: () => { hiss(.4, .3, 620); tone(120, .2, .06, 'sine', 80); }, splash: () => { hiss(.5, .35, 900); tone(240, .25, .1, 'sine', 90); }, swept: () => { hiss(1.5, .6, 480); tone(90, .9, .2, 'sine', 45); },
   tick: () => tone(s.hold > 0 ? 1500 : 1050, .035, .045, 'square'), lever: () => { tone(180, .3, .16, 'square', 120); tone(420, .4, .1); hiss(.2, .2, 1400); },
   lift: () => { tone(110, 2, .15, 'sawtooth', 50); hiss(2, .15, 300); }, level: () => tone(196, 1, .12),
+  lamp: () => { tone(620, .06, .1, 'square', 420); hiss(.08, .15, 2200); }, swing: () => hiss(.18, .2, 1100), hit: () => { tone(150, .25, .25, 'sawtooth', 70); hiss(.2, .35, 500); }, skid: () => { tone(880, .3, .12, 'triangle', 760); tone(1320, .2, .06); },
+  snarl: () => { tone(95, .55, .22, 'sawtooth', 60); hiss(.5, .25, 380); }, bitten: () => { tone(70, .4, .3, 'square', 40); hiss(.3, .5, 900); }, feed: () => { for (let i = 0; i < 6; i++) setTimeout(() => { tone(130, .12, .12, 'sawtooth', 80); hiss(.1, .2, 700); }, i * 620); },
+  prowl: () => { hiss(.06, .14, 1500); setTimeout(() => hiss(.05, .1, 1700), 90); }, slain: () => { tone(140, 1.8, .25, 'sawtooth', 32); hiss(1.6, .3, 300); }, drink: () => [330, 440, 550].forEach((f, i) => setTimeout(() => tone(f, .2, .1), i * 110)),
   gate: () => { for (let i = 0; i < 9; i++) setTimeout(() => tone(140 + i * 9, .07, .11, 'square'), i * 150); }, valve: () => { tone(260, .16, .08, 'sawtooth', 190); hiss(.35, .1, 2600); },
   fire: () => { hiss(1.4, .4, 320); tone(60, 1, .2); }, vent: () => { hiss(1.3, .35, 3200); tone(1250, .9, .07, 'sine', 1500); }, burn: () => hiss(.8, .5, 1800), win: () => [196, 247, 294, 392].forEach((f, i) => setTimeout(() => tone(f, 1.2, .13), i * 190)),
 };
 
 // ---------- saving, in this browser only ----------
 const KEY = 'fathomlight-save';
-const valid = (d: any): d is State => d?.v === SAVE_VERSION && Array.isArray(d.items) && !!LEVELS[d.level] && !d.won;
-const load = (): State | null => { try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); return valid(d) ? d : null; } catch { return null; } };
+const load = (): State | null => { try { return revive(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch { return null; } };
 const save = () => { try { if (s.won) localStorage.removeItem(KEY); else localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* the game works without saves */ } };
 
 // ---------- input ----------
 let queue: Cmd[] = [], playing = false; const moving = (c: Cmd) => c.c === 'move';
 const wake = () => { ac ??= new AudioContext(); if (ac.state === 'suspended') ac.resume(); };
 const push = (c: Cmd) => { if (!playing) return; wake(); if (queue.length < 2) queue.push(c); };
-const KEYS: Record<string, Cmd> = { w: { c: 'move', rel: 0 }, d: { c: 'move', rel: 1 }, s: { c: 'move', rel: 2 }, a: { c: 'move', rel: 3 }, q: { c: 'turn', by: -1 }, e: { c: 'turn', by: 1 }, arrowup: { c: 'move', rel: 0 }, arrowdown: { c: 'move', rel: 2 }, arrowleft: { c: 'turn', by: -1 }, arrowright: { c: 'turn', by: 1 }, ' ': { c: 'use' }, f: { c: 'throw' }, r: { c: 'drop' }, 1: { c: 'slot', i: 0 }, 2: { c: 'slot', i: 1 }, 3: { c: 'slot', i: 2 } };
+const KEYS: Record<string, Cmd> = { w: { c: 'move', rel: 0 }, d: { c: 'move', rel: 1 }, s: { c: 'move', rel: 2 }, a: { c: 'move', rel: 3 }, q: { c: 'turn', by: -1 }, e: { c: 'turn', by: 1 }, arrowup: { c: 'move', rel: 0 }, arrowdown: { c: 'move', rel: 2 }, arrowleft: { c: 'turn', by: -1 }, arrowright: { c: 'turn', by: 1 }, ' ': { c: 'use' }, f: { c: 'throw' }, r: { c: 'drop' }, l: { c: 'lamp' }, 1: { c: 'slot', i: 0 }, 2: { c: 'slot', i: 1 }, 3: { c: 'slot', i: 2 } };
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return; const key = e.key.toLowerCase();
   if (key === 'h' && playing) return showHint(); if (key === 'escape' && playing) return menu();
@@ -283,7 +321,7 @@ function menu() { save(); playing = false; queue = []; $('continue').hidden = !l
 function play(next: State) { s = next; queue = []; snap = true; build(); $('title').hidden = $('end').hidden = true; playing = true; wake(); (document.activeElement as HTMLElement)?.blur(); }
 $('continue').addEventListener('click', () => play(load() ?? newGame()));
 $('new').addEventListener('click', () => play(newGame())); $('again').addEventListener('click', () => play(newGame()));
-$('skip').addEventListener('click', () => play(newGame(1)));
+$('skip1').addEventListener('click', () => play(newGame(1))); $('skip2').addEventListener('click', () => play(newGame(2)));
 function finish() { const t = Math.round(s.tick / TPS); $('time').textContent = `${Math.floor(t / 60)} min ${t % 60} s`; save(); setTimeout(() => { if (s.won) { playing = false; $('end').hidden = false; $('again').focus(); } }, 1200); }
 
 // ---------- panel ----------
@@ -292,9 +330,13 @@ const ICON: Record<Kind, string> = {
   ballast: '<circle cx="24" cy="12" r="4" fill="none" stroke="#a9a59c" stroke-width="3"/><path d="M16 17h16l4 21H12z" fill="#85827b"/><path d="M13 31h22v4H12.500z" fill="#b3402c"/>',
   coal: '<path d="M8 20h32v16H8z" fill="#14100e" stroke="#6b5b4e" stroke-width="2"/><path d="M8 26h32v4H8z" fill="#b8613a"/>',
   cork: '<path d="M13 18h22v22H13z" fill="#b98a55"/><path d="M12 21h24v4H12zM12 33h24v4H12z" fill="#b8613a"/><path d="M23 9h2v9h-2z" fill="#c8923f"/><circle cx="24" cy="8" r="4" fill="#b3402c"/>',
+  hook: '<path d="M8 38L34 12l3 3L11 41z" fill="#b98a55"/><path d="M33 11l9-5-5 9zM30 17c5 6 11 4 11-1l-3 0c0 3-3 3-5-1z" fill="#e0b060"/>',
+  key: '<circle cx="15" cy="24" r="7" fill="none" stroke="#e0b060" stroke-width="4"/><path d="M22 22h19v10h-4v-6h-4v5h-4v-5h-7z" fill="#e0b060"/>',
+  tonic: '<path d="M20 8h8v5h-8z" fill="#b98a55"/><path d="M21 13h6v6l6 6v15H15V25l6-6z" fill="#3fa38c"/><path d="M15 28h18v7H15z" fill="#efe3c6"/>',
   cog: '<circle cx="24" cy="24" r="14" fill="none" stroke="#c8923f" stroke-width="7" stroke-dasharray="7.330 7.330"/><circle cx="24" cy="24" r="9" fill="none" stroke="#c8923f" stroke-width="7"/>',
 };
-const NAME: Record<Kind, string> = { lantern: 'Shutter lamp', ballast: 'Iron ballast', coal: 'Coal brick', cork: 'Cork float', cog: 'Brass cog' };
+const NAME: Record<Kind, string> = { lantern: 'Shutter lamp', ballast: 'Iron ballast', coal: 'Coal brick', cork: 'Cork float', cog: 'Brass cog', hook: 'Boathook', key: 'Keeper\u2019s key', tonic: 'Brine tonic' };
+const MOOD: Record<Mode, string> = { wander: 'It wanders', search: 'It is searching', hunt: 'It is hunting you', lured: 'It is after the lamp', bite: 'It is about to bite', rest: 'It is recovering', feed: 'It is feeding: strike', dead: 'It is dead' };
 let drawn = '';
 function panel() {
   if (hasTide(s)) {
@@ -302,9 +344,13 @@ function panel() {
     $('fill').style.width = h * 100 + '%'; $('tide').classList.toggle('safe', safe);
     $('tword').textContent = s.hold > 0 ? `Held, ${Math.ceil(s.hold / TPS)} s` : safe ? 'Low: safe to wade' : rising(s) ? 'Rising' : 'Falling';
   }
-  const key = [s.level, s.hand, s.bag, s.msg, s.health, s.dir].join('|'); if (key === drawn) return; drawn = key;
-  $('tide').hidden = !hasTide(s); $('where').textContent = LEVELS[s.level].name;
-  const slot = (id: number, empty: string) => { const it = itemOf(s, id); return it ? `<svg viewBox="0 0 48 48" aria-hidden="true">${ICON[it.kind]}</svg><span>${NAME[it.kind]}</span>` : `<span class="e">${empty}</span>`; };
+  if (s.foe) {
+    const seen = !['wander', 'dead'].includes(s.foe.mode); $('foe').classList.toggle('seen', seen && s.foe.mode !== 'feed');
+    $('foe').textContent = MOOD[s.foe.mode];
+  }
+  const key = [s.lampOpen, !!s.foe, s.level, s.hand, s.bag, s.msg, s.health, s.dir].join('|'); if (key === drawn) return; drawn = key;
+  $('tide').hidden = !hasTide(s); $('foe').hidden = !s.foe; $('lamp').textContent = s.lampOpen ? 'Shut lamp' : 'Open lamp'; $('where').textContent = LEVELS[s.level].name;
+  const slot = (id: number, empty: string) => { const it = itemOf(s, id); return it ? `<svg viewBox="0 0 48 48" aria-hidden="true">${ICON[it.kind]}</svg><span>${NAME[it.kind]}${it.kind === 'lantern' && !s.lampOpen ? ' (shut)' : ''}</span>` : `<span class="e">${empty}</span>`; };
   $('hand').innerHTML = slot(s.hand, 'Empty hand'); s.bag.forEach((b, i) => { $('bag' + i).innerHTML = slot(b, 'Satchel ' + (i + 1)); });
   $('msg').textContent = s.msg; $('health').setAttribute('aria-label', `Health ${s.health} of 3`); [...$('health').children].forEach((v, i) => v.classList.toggle('on', i < s.health));
   $('rose').style.transform = `rotate(${-s.dir * 90}deg)`; $('face').textContent = 'Facing ' + ['north', 'east', 'south', 'west'][s.dir];
@@ -317,7 +363,7 @@ function tickSim() {
   const go: Cmd[] = []; if (queue.length && !(s.cool > 0 && moving(queue[0]))) go.push(queue.shift()!);
   step(s, go);
   for (const e of s.ev) {
-    sfx[e](); if (e === 'burn' || e === 'swept') shake = calm ? 0 : .12; if (e === 'bump') shake = calm ? 0 : .035;
+    sfx[e](); if (e === 'burn' || e === 'swept' || e === 'bitten') shake = calm ? 0 : .12; if (e === 'bump') shake = calm ? 0 : .035;
     if (e === 'level') { queue = []; snap = true; build(); save(); $('fade').classList.remove('on'); }
     if (e === 'lift') { queue = []; setTimeout(() => $('fade').classList.toggle('on', s.leaving > 0), 1100); }
     if (e === 'win') finish();
@@ -330,11 +376,12 @@ function frame(now: number) {
   const t = now / 1000, wet = at(s.x, s.y) === '~', k = snap || calm ? 1 : 1 - Math.exp(-dt * (wet ? 5.500 : 14));
   let dy = -s.dir * Math.PI / 2 - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw += dy * (snap || calm ? 1 : 1 - Math.exp(-dt * 14));
   pos.lerp(new THREE.Vector3(s.x * S, 0, s.y * S), k); eye = ease(eye, wet ? .72 : 1.2, k); shake *= Math.exp(-dt * 9); snap = false;
-  sink = s.leaving ? Math.min(3, s.leaving / TPS * 1.2) : 0;
+  sink = s.leaving && B.lift && s.level === 0 ? Math.min(3, s.leaving / TPS * 1.2) : 0;
   const bob = wet && !calm ? Math.sin(t * 2.2) * .02 : 0;
   cam.position.set(pos.x + Math.sin(yaw) * .62 + Math.sin(t * 60) * shake, eye + bob - sink, pos.z + Math.cos(yaw) * .62); cam.rotation.set(-.07, yaw, 0);
   if (B.lift) B.lift.position.y = -sink;
-  const has = [s.hand, ...s.bag].some(i => itemOf(s, i)?.kind === 'lantern'); carry.intensity = ease(carry.intensity, has ? 9 : 1.2, .1);
+  const has = s.lampOpen && [s.hand, ...s.bag].some(i => itemOf(s, i)?.kind === 'lantern'); carry.intensity = ease(carry.intensity, has ? (s.foe ? 14 : 9) : 1.2, .1);
+  if (B.bulb) B.bulb.intensity = !s.foe ? 1.6 : s.lampOpen ? 7 : .15; if (B.bulb) B.bulb.distance = s.foe ? 7 : 2.4;
   B.lamps.forEach((l, i) => { l.intensity = 15 + (calm ? 0 : Math.sin(t * 9 + i * 2) * .5 + Math.sin(t * 23 + i) * .3); });
   const run = s.hold > 0 ? 0 : 1; for (const g of B.spinning) if (!calm && (!g.steam || s.lit)) g.o.rotation.z += g.v * dt * 3 * run;
   for (const [l, v] of [[B.gate, s.gate], [B.door, s.door]] as const) if (l) { l.o.position.y = -v * 2.15; l.w.rotation.z = v * 6; }
@@ -353,6 +400,15 @@ function frame(now: number) {
     const y = i.where === 'air' ? .9 : i.where === 'well' ? .02 + tide(s) * .62 : c === '~' ? (i.kind === 'cork' ? Math.max(BED, wy - .12) : BED) : c === 'T' ? .15 : 0;
     g.position.set((i.x + DX[i.dir] * f) * S, y, (i.y + DY[i.dir] * f) * S); g.rotation.x = i.where === 'air' ? t * 9 : 0;
   }
+  if (B.foe && s.foe) {
+    const f = s.foe, b = B.foe, dead = f.hp <= 0, go = ['wander', 'search', 'hunt', 'lured'].includes(f.mode), m = calm ? 1 : 1 - Math.exp(-dt * 7);
+    b.g.position.x = ease(b.g.position.x, f.x * S, m); b.g.position.z = ease(b.g.position.z, f.y * S, m); b.g.position.y = ease(b.g.position.y, dead ? -.42 : 0, .06);
+    let q = -f.dir * Math.PI / 2 - b.yaw; q = Math.atan2(Math.sin(q), Math.cos(q)); b.yaw += q * m; b.g.rotation.set(0, b.yaw, ease(b.g.rotation.z, dead ? .22 : 0, .06));
+    const lunge = f.mode === 'rest' && f.t < 6 ? .45 : f.mode === 'bite' ? -.15 * f.t / WINDUP : 0; b.g.translateZ(-lunge * (calm ? 0 : 1));
+    const gape = dead ? .5 : f.mode === 'bite' ? .15 + .6 * f.t / WINDUP : f.mode === 'feed' ? .3 + (calm ? 0 : Math.sin(t * 9) * .22) : f.mode === 'hunt' ? .3 : .12; b.jaw.rotation.x = ease(b.jaw.rotation.x, -gape, .35);
+    b.legs.forEach((l, i) => { l.rotation.y = go && !calm ? Math.sin(t * (f.mode === 'wander' ? 7 : 13) + i * 2.1) * .3 : 0; });
+    b.light.intensity = ease(b.light.intensity, dead ? 0 : f.mode === 'hunt' || f.mode === 'bite' ? 7 : f.mode === 'feed' ? 9 : 3, .1);
+  }
   for (const q of B.puffs) { const on = jetOn(s, q.x), f = (t * 1.5 + q.f) % 1, m = q.p.material; m.opacity += ((on ? .62 * (1 - f) : s.lit && f < .15 ? .15 : 0) - m.opacity) * .25; q.p.position.set(Math.sin(q.f * 40) * .16 * f, f * 2.1, Math.cos(q.f * 31) * .16 * f); q.p.scale.setScalar(.35 + f * .9); }
   panel(); gl.render(scene, cam); requestAnimationFrame(frame);
 }
@@ -360,6 +416,6 @@ const ro = new ResizeObserver(() => { const b = $('stage'), w = b.clientWidth, h
 addEventListener('pagehide', () => { if (playing) save(); });
 const w = window as any;
 w.claude?.hot?.snapshot(() => playing ? s : {});
-const boot = (d: any) => { build(); $('load').remove(); Object.defineProperty(w, 'fathom', { get: () => s }); requestAnimationFrame(frame); if (valid(d)) { play(d); } else { playing = true; menu0(); } };
+const boot = (d: any) => { build(); $('load').remove(); Object.defineProperty(w, 'fathom', { get: () => s }); requestAnimationFrame(frame); const kept = revive(d); if (kept) { play(kept); } else { playing = true; menu0(); } };
 const menu0 = () => { playing = false; $('continue').hidden = !load(); $('title').hidden = false; };
 w.claude?.hot?.ready ? w.claude.hot.ready(boot) : boot(w.claude?.hot?.data);

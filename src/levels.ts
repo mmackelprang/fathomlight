@@ -1,14 +1,16 @@
 // Level data. One character per tile:
 //   # wall          . floor        O the great lamp (solid)   P open shaft    T weighing scale
 //   G gate          D steam door   J steam jet                L lift down     E arrival
-//   ~ sunken channel, floods with the tide                    W float well    X way out of the demo
-export type Kind = 'lantern' | 'ballast' | 'coal' | 'cork' | 'cog';
+//   ~ sunken channel, floods with the tide                    W float well    X stair down      K locked door
+export type Kind = 'lantern' | 'ballast' | 'coal' | 'cork' | 'cog' | 'hook' | 'key' | 'tonic';
 export type FixtureId = 'fire' | 'valveA' | 'valveB' | 'gauge' | 'clock';
 export interface Fixture { id: FixtureId; x: number; y: number; dir: number }
 export interface Level {
   name: string; intro: string; map: string[];
   start: { x: number; y: number; dir: number };
   fixtures: Fixture[]; items: { id: number; kind: Kind; x: number; y: number }[];
+  /** A Lanternjaw, and the tiles it wanders between when nothing is shining. */
+  foe?: { x: number; y: number; dir: number; patrol: [number, number][] };
 }
 export const LEVELS: Level[] = [
   {
@@ -51,5 +53,26 @@ export const LEVELS: Level[] = [
     start: { x: 8, y: 10, dir: 0 },
     fixtures: [{ id: 'clock', x: 9, y: 7, dir: 0 }],
     items: [{ id: 10, kind: 'cork', x: 5, y: 1 }, { id: 11, kind: 'cog', x: 14, y: 1 }],
+  },
+  {
+    name: 'The Keeper\u2019s Quarters', intro: 'The lamps are out down here. Something heavy shifts its feet in the dark.',
+    map: [
+      '################',
+      '#....#......#..#',
+      '#....#.#..#....#',
+      '#......#..#.#..#',
+      '#....#......#..#',
+      '###.####.#######',
+      '#....#......#..#',
+      '#....#.#..#.#..#',
+      '#...........K.X#',
+      '#....#.#..#.#..#',
+      '#....#......#..#',
+      '################',
+    ],
+    start: { x: 2, y: 10, dir: 0 },
+    fixtures: [],
+    items: [{ id: 20, kind: 'hook', x: 1, y: 1 }, { id: 21, kind: 'key', x: 14, y: 1 }, { id: 22, kind: 'tonic', x: 1, y: 6 }],
+    foe: { x: 11, y: 2, dir: 3, patrol: [[8, 4], [8, 8], [11, 6], [8, 1], [13, 2]] },
   },
 ];
