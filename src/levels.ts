@@ -2,8 +2,9 @@
 //   # wall          . floor        O the great lamp (solid)   P open shaft    T weighing scale
 //   G gate          D steam door   J steam jet                L lift down     E arrival
 //   ~ sunken channel, floods with the tide                    W float well    X stair down      K locked door
-export type Kind = 'lantern' | 'ballast' | 'coal' | 'cork' | 'cog' | 'hook' | 'key' | 'tonic';
-export type FixtureId = 'fire' | 'valveA' | 'valveB' | 'gauge' | 'clock';
+//   B stone block (pushable)   C cracked wall   F falling water   Q glass case
+export type Kind = 'lantern' | 'ballast' | 'coal' | 'cork' | 'cog' | 'hook' | 'key' | 'tonic' | 'resonator' | 'clapper';
+export type FixtureId = 'fire' | 'valveA' | 'valveB' | 'gauge' | 'clock' | 'bell' | 'chart';
 export interface Fixture { id: FixtureId; x: number; y: number; dir: number }
 export interface Level {
   name: string; intro: string; map: string[];
@@ -74,5 +75,26 @@ export const LEVELS: Level[] = [
     fixtures: [],
     items: [{ id: 20, kind: 'hook', x: 1, y: 1 }, { id: 21, kind: 'key', x: 14, y: 1 }, { id: 22, kind: 'tonic', x: 1, y: 6 }],
     foe: { x: 11, y: 2, dir: 3, patrol: [[8, 4], [8, 8], [11, 6], [8, 1], [13, 2]] },
+  },
+  {
+    name: 'The Bell Foundry', intro: 'Heat, and the smell of hot metal. Every surface here seems to be listening.',
+    map: [
+      '###################',
+      '#...######.....####',
+      '#.....B.P......#.##',
+      '#...######.....C.Q#',
+      '##########.....#.##',
+      '##########.....####',
+      '############F######',
+      '############.######',
+      '############.######',
+      '##########.....####',
+      '##########.....DX##',
+      '##########.....####',
+      '###################',
+    ],
+    start: { x: 2, y: 3, dir: 0 },
+    fixtures: [{ id: 'chart', x: 1, y: 2, dir: 3 }, { id: 'bell', x: 12, y: 11, dir: 2 }],
+    items: [{ id: 30, kind: 'resonator', x: 2, y: 1 }, { id: 31, kind: 'clapper', x: 17, y: 3 }],
   },
 ];

@@ -62,7 +62,22 @@ s.foe.mode = 'rest'; s.foe.t = 23; Object.assign(s.foe, { x: 8, y: 4 }); assert(
 until(() => s.foe.mode === 'feed', 'it takes the bait'); for (let i = 0; i < 3; i++) { use(); wait(20); } assert.equal(s.foe.hp, 0, 'three clean strikes: ' + s.foe.hp + s.msg);
 walk([3, 3]); use(); assert.equal(kind('lantern').where, 'carried', 'the lamp comes back');
 assert(walk([6, 3], [6, 4], [11, 4], [11, 2], [14, 2], [14, 1])); use(); const k = kind('key'); if (s.hand !== k.id) slot(s.bag.indexOf(k.id));
-assert(walk([14, 2], [11, 2], [11, 4], [8, 4], [8, 8], [11, 8])); face(1); use(); until(() => s.door === 1, 'key door'); walk([14, 8]); assert(s.won);
+assert(walk([14, 2], [11, 2], [11, 4], [8, 4], [8, 8], [11, 8])); face(1); use(); until(() => s.door === 1, 'key door'); walk([14, 8]); until(() => s.level === 3, 'stair to the foundry');
+
+// ---- Level 4: resonance ----
+const tune = (p, w) => { while (s.pitch !== p) act({ c: 'pitch' }); while (s.wave !== w) act({ c: 'wave' }); };
+const sing = () => { act({ c: 'sound' }); wait(16); };
+act({ c: 'pitch' }); assert.equal(s.pitch, 0, 'no resonator, no tuning');
+assert(walk([2, 2])); use(); assert.equal(kind('resonator').where, 'carried');
+assert(walk([5, 2])); face(1); tune(0, 0); sing(); tune(1, 1); sing(); tune(0, 2); sing(); assert.equal(s.blocks[0].x, 6, 'only a low square pushes stone');
+tune(0, 1); sing(); assert.equal(s.blocks[0].x, 7); sing(); assert(s.blocks[0].sunk, 'the block fills the shaft');
+assert(walk([14, 2], [14, 3])); assert(!walk([15, 3])); face(1); sing(); assert.equal(s.cut.length, 0, 'a push will not break the wall');
+tune(0, 2); sing(); assert(walk([16, 3])); face(1); use(); assert.equal(kind('clapper').where, 'floor', 'sealed behind glass');
+tune(2, 1); sing(); assert.equal(s.cut.length, 1); tune(2, 2); sing(); use(); assert.equal(kind('clapper').where, 'carried');
+assert(walk([12, 3], [12, 5])); assert(!walk([12, 6]), 'falling water blocks the way'); face(2); tune(1, 2); sing(); assert.equal(s.still, 0);
+tune(1, 0); sing(); assert(s.still > 0); assert(walk([12, 11])); face(2); use(); assert(s.bellRung); until(() => s.door === 1, 'bell door');
+assert(walk([12, 10], [16, 10])); assert(s.won);
+s = newGame(3); Object.assign(s, { x: 12, y: 5, still: 30 }); wait(1); assert(walk([12, 6])); wait(40); assert.deepEqual([s.x, s.y, s.health], [12, 5, 3], 'the water washes you back unhurt');
 
 // Its shell holds from the front, and a feed always ends
 s = newGame(2); s.items.find(i => i.kind === 'hook').where = 'carried'; s.hand = 20; s.lampOpen = false; Object.assign(s, { x: 8, y: 8, dir: 0 }); Object.assign(s.foe, { x: 8, y: 7, dir: 2, mode: 'rest', t: 0 }); use(); assert.equal(s.foe.hp, 6);
