@@ -1,0 +1,55 @@
+// Level data. One character per tile:
+//   # wall          . floor        O the great lamp (solid)   P open shaft    T weighing scale
+//   G gate          D steam door   J steam jet                L lift down     E arrival
+//   ~ sunken channel, floods with the tide                    W float well    X way out of the demo
+export type Kind = 'lantern' | 'ballast' | 'coal' | 'cork' | 'cog';
+export type FixtureId = 'fire' | 'valveA' | 'valveB' | 'gauge' | 'clock';
+export interface Fixture { id: FixtureId; x: number; y: number; dir: number }
+export interface Level {
+  name: string; intro: string; map: string[];
+  start: { x: number; y: number; dir: number };
+  fixtures: Fixture[]; items: { id: number; kind: Kind; x: number; y: number }[];
+}
+export const LEVELS: Level[] = [
+  {
+    name: 'The Lamp Room', intro: 'The great lamp is cold. Somewhere below, water is moving.',
+    map: [
+      '#############',
+      '#..O..#.....#',
+      '#.....#.....#',
+      '#.....G.....#',
+      '#.....#.....#',
+      '###.###.....#',
+      '###.#####D###',
+      '###P###.....#',
+      '###T###JJJJJ#',
+      '#######..L..#',
+      '#############',
+    ],
+    start: { x: 3, y: 4, dir: 0 },
+    fixtures: [{ id: 'fire', x: 9, y: 1, dir: 0 }, { id: 'gauge', x: 11, y: 3, dir: 1 }, { id: 'valveA', x: 11, y: 2, dir: 1 }, { id: 'valveB', x: 11, y: 4, dir: 1 }],
+    items: [{ id: 0, kind: 'lantern', x: 2, y: 2 }, { id: 1, kind: 'ballast', x: 5, y: 1 }, { id: 2, kind: 'coal', x: 7, y: 4 }],
+  },
+  {
+    name: 'The Tide Stair', intro: 'A great clock ticks on the wall, and the channel breathes in time with it.',
+    map: [
+      '###################',
+      '#####....###...####',
+      '#####....G.....####',
+      '#####.W..###...####',
+      '#######~###########',
+      '#######~###########',
+      '#######~###########',
+      '#####.....#########',
+      '#####.....~~~~~~~##',
+      '#####.....######~##',
+      '#####...E.##~~~~~##',
+      '###########...#####',
+      '###########.X.#####',
+      '###################',
+    ],
+    start: { x: 8, y: 10, dir: 0 },
+    fixtures: [{ id: 'clock', x: 9, y: 7, dir: 0 }],
+    items: [{ id: 10, kind: 'cork', x: 5, y: 1 }, { id: 11, kind: 'cog', x: 14, y: 1 }],
+  },
+];

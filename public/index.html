@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fathomlight</title>
-<meta name="claude:search" content="Playable browser prototype of Fathomlight, an original steampunk dungeon crawler. The player moves step by step through a first-person 3D lamp room of brass, copper and riveted plate, carries and throws objects, sets steam valves and reaches a lift. Grid-based, real-time puzzle game with keyboard, mouse and touch controls.">
+<meta name="claude:search" content="Playable browser prototype of Fathomlight, an original steampunk dungeon crawler. The player moves step by step through a first-person 3D lamp room of brass, copper and riveted plate, carries and throws objects, sets steam valves, then crosses flooding channels timed by a great tide clock. Two levels with hints and autosave. Grid-based, real-time puzzle game with keyboard, mouse and touch controls.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@500;700&family=Playfair+Display+SC:wght@700&display=swap">
 <style>
 :root{--brass:#c8923f;--hi:#f0cb84;--ox:#5b2a22;--ink:#f6e8cd;--deep:#24170f}
@@ -13,15 +13,19 @@ h1,h2{font:700 30px/1.05 "Playfair Display SC",Georgia,serif;margin:0;color:var(
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <style>header{display:flex;align-items:center;gap:10px;padding:8px 16px}header h1{flex:1}</style>
-<header><h1>Fathomlight</h1><button id="mute">Sound on</button><button id="restart">Restart</button></header>
+<header><h1>Fathomlight</h1><button id="hint">Hint</button><button id="mute">Sound on</button><button id="menu">Menu</button></header>
 <style>
 #stage{position:relative;margin:0 12px;border:10px solid var(--brass);border-image:linear-gradient(135deg,#f0cb84,#8a5a22 40%,#d9a652 60%,#5e3c18) 1;overflow:hidden;background:#15100c}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block}
 #msg{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);margin:0;padding:7px 16px;background:#24170fe0;border-radius:4px;text-align:center;font-size:18px}
-#load,#end{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:20px;background:#24170fe8}#end p{margin:0;max-width:34ch}
+#load,#end,#title{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:20px;background:#24170fe8}#end p,#title p{margin:0;max-width:40ch}#title,#end{background:#24170fd9}#title h2,#end h2{font-size:clamp(34px,6vw,52px)}.go{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+#fade{position:absolute;inset:0;background:#0b0806;opacity:0;pointer-events:none;transition:opacity .9s}#fade.on{opacity:1}
+#top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:start;gap:8px;pointer-events:none}#top>*{background:#24170fe0;border-radius:4px;padding:5px 12px;margin:0;font-size:16px}
+#tide{width:190px}#tide b{display:flex;justify-content:space-between;font-weight:500}#bar{position:relative;height:10px;margin:4px 0 3px;background:#0f1a17;border:1px solid var(--brass)}#fill{height:100%;background:#3fa3a6}#bar::after{content:"";position:absolute;left:20%;top:-4px;bottom:-4px;width:3px;background:var(--hi)}#tide.safe #fill{background:#f0cb84}
 </style>
-<main id="stage"><canvas id="view" aria-label="First-person view of the lamp room"></canvas><p id="msg" role="status"></p><div id="load">Lighting the lamps…</div>
-<div id="end" hidden><h2>Going down</h2><p>You brought the lift to life. The Keeper’s Quarters are the next level to build.</p><button id="again">Play again</button></div></main>
+<main id="stage"><canvas id="view" aria-label="First-person view of the lamp room"></canvas><div id="top"><p id="where"></p><div id="tide" hidden><b><span>Tide</span><span id="tword"></span></b><div id="bar"><div id="fill"></div></div></div></div><p id="msg" role="status"></p><div id="fade"></div><div id="load">Lighting the lamps…</div>
+<div id="title" hidden><h2>Fathomlight</h2><p>The lighthouse goes down, not up. Bring its machines back to life and find a way to the bottom.</p><div class="go"><button id="continue">Continue</button><button id="new">New game</button><button id="skip">Start at the Tide Stair</button></div></div>
+<div id="end" hidden><h2>End of the demo</h2><p>You held back the tide and found the stair down. Time: <span id="time"></span>.</p><div class="go"><button id="again">Play again</button></div></div></main>
 <style>
 #panel{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:18px;align-items:center;padding:12px 16px 14px;max-width:1240px;width:100%;margin:auto}
 #pad{display:grid;grid-template-columns:repeat(3,48px);gap:5px}#pad button{padding:0;font-size:20px;height:46px}
@@ -31,14 +35,14 @@ h1,h2{font:700 30px/1.05 "Playfair Display SC",Georgia,serif;margin:0;color:var(
 #dial{display:grid;justify-items:center;gap:4px;font-size:15px}#dial svg{width:74px}#rose{transform-origin:50px 50px;transition:transform .2s}
 #health{display:flex;gap:5px}#health i{width:15px;height:24px;border-radius:4px 4px 8px 8px;border:2px solid var(--brass);background:#24170f}#health i.on{background:#e0503a}
 #help{grid-column:1/-1;margin:0;font-size:15px;color:#e6cda4;text-align:center}
-@media(max-width:700px){#panel{grid-template-columns:auto minmax(0,1fr);gap:10px;padding:10px}#mid{grid-column:1/-1;grid-row:1}.slots span{font-size:13px}.slots svg{width:30px}.slots button{flex-direction:column;height:66px;gap:0}#help{display:none}#stage{margin:0 6px;border-width:7px}h1{font-size:25px}#msg{font-size:16px}}
+@media(max-width:700px){#panel{grid-template-columns:auto minmax(0,1fr);gap:10px;padding:10px}#mid{grid-column:1/-1;grid-row:1}.slots span{font-size:13px}.slots svg{width:30px}.slots button{flex-direction:column;height:66px;gap:0}#help{display:none}#stage{margin:0 6px;border-width:7px}h1{font-size:22px}header{padding:8px;gap:6px}header button{padding:4px 9px;font-size:15px}#msg{font-size:16px}}
 </style>
 <section id="panel" aria-label="Controls">
 <div id="pad"><button data-k="q" aria-label="Turn left">↶</button><button data-k="w" aria-label="Step forward">↑</button><button data-k="e" aria-label="Turn right">↷</button><button data-k="a" aria-label="Step left">←</button><button data-k="s" aria-label="Step back">↓</button><button data-k="d" aria-label="Step right">→</button></div>
 <div id="mid"><div class="slots"><button id="hand" data-k="r" title="In hand: click to put down"></button><button id="bag0" data-k="1"></button><button id="bag1" data-k="2"></button><button id="bag2" data-k="3"></button></div>
 <div class="acts"><button data-k=" ">Use or take</button><button data-k="f">Throw</button><button data-k="r">Put down</button></div></div>
 <div id="dial"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47" fill="#efe3c6" stroke="#c8923f" stroke-width="6"/><g id="rose"><path d="M50 14l8 36H42z" fill="#b3301f"/><path d="M50 86l8-36H42z" fill="#3a2a1c"/></g><circle cx="50" cy="50" r="5" fill="#c8923f"/></svg><span id="face"></span><div id="health" role="img"><i></i><i></i><i></i></div></div>
-<p id="help">W A S D to step, Q and E to turn, Space to use or take, F to throw, R to put down, 1 to 3 to swap with the satchel. You can also click things.</p>
+<p id="help">W A S D to step, Q and E to turn, Space to use or take, F to throw, R to put down, 1 to 3 to swap with the satchel, H for a hint. You can also click things.</p>
 </section>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
 <script type="module" src="view.js"></script>

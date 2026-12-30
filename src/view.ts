@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { MAP, DX, DY, TPS, FIXTURES, TARGET, newGame, step, jetOn, itemOf } from './sim.js';
-import type { State, Cmd, Ev, Kind } from './sim.js';
+import { DX, DY, TPS, TARGET, TIDE_PERIOD, HOLD, WADE, SAVE_VERSION, newGame, step, jetOn, itemOf, tide, rising, hasTide, hint } from './sim.js';
+import { LEVELS } from './levels.js';
+import type { State, Cmd, Ev } from './sim.js';
+import type { Kind, Fixture } from './levels.js';
 
 const $ = (id: string) => document.getElementById(id)!;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -42,6 +44,21 @@ const dialTex = paint(512, (c, n) => {
   c.fillStyle = c.strokeStyle = '#2a1c10'; c.font = '600 46px Georgia'; c.textAlign = 'center'; c.textBaseline = 'middle';
   for (let v = 0; v <= 9; v++) { const a = A(v); c.lineWidth = 7; c.beginPath(); c.moveTo(Math.cos(a) * 200, Math.sin(a) * 200); c.lineTo(Math.cos(a) * 228, Math.sin(a) * 228); c.stroke(); c.fillText(String(v), Math.cos(a) * 146, Math.sin(a) * 146); }
 });
+const clockTex = paint(512, (c, n) => {
+  c.fillStyle = '#efe3c6'; c.fillRect(0, 0, n, n); c.translate(256, 256);
+  // the hand points straight down at low tide and straight up at high
+  c.fillStyle = '#2f7f86'; c.beginPath(); c.arc(0, 0, 236, Math.PI * .5 + Math.PI * .3, Math.PI * .5 - Math.PI * .3); c.arc(0, 0, 176, Math.PI * .2, Math.PI * .8, true); c.fill();
+  c.fillStyle = '#d9a441'; c.beginPath(); c.arc(0, 0, 236, Math.PI * .2, Math.PI * .8); c.arc(0, 0, 176, Math.PI * .8, Math.PI * .2, true); c.fill();
+  c.fillStyle = '#2a1c10'; c.font = '700 54px Georgia'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('HIGH', 0, -128); c.fillText('LOW', 0, 132);
+  c.strokeStyle = '#2a1c10'; for (let i = 0; i < 20; i++) { const a = i / 20 * 6.2832; c.lineWidth = i % 5 ? 5 : 11; c.beginPath(); c.moveTo(Math.cos(a) * 206, Math.sin(a) * 206); c.lineTo(Math.cos(a) * 234, Math.sin(a) * 234); c.stroke(); }
+});
+const brickTex = paint(256, (c, n) => {
+  c.fillStyle = '#20302c'; c.fillRect(0, 0, n, n);
+  for (let y = 0; y < 4; y++) for (let x = -1; x < 4; x++) { c.fillStyle = ['#46584f', '#3b4d47', '#52604f'][(x + y * 2 + 3) % 3]; c.fillRect(x * 72 + (y % 2) * 36 + 3, y * 64 + 3, 66, 58); }
+  c.fillStyle = 'rgba(80,120,60,.35)'; for (let i = 0; i < 26; i++) c.fillRect(rnd() * n, n * .3 + rnd() * n * .4, 5 + rnd() * 18, 20 + rnd() * 70); grime(c, n, 40);
+});
+const rippleTex = paint(256, (c, n) => { c.fillStyle = '#777'; c.fillRect(0, 0, n, n); for (let i = 0; i < 70; i++) { c.strokeStyle = rnd() > .5 ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.3)'; c.lineWidth = 2 + rnd() * 4; const y = rnd() * n, x = rnd() * n; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 26, y + (rnd() - .5) * 26, x + 52, y); c.stroke(); } });
+rippleTex.wrapS = rippleTex.wrapT = THREE.RepeatWrapping;
 
 // ---------- materials ----------
 const std = (color: number, metalness: number, roughness: number, extra: object = {}) => new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
@@ -51,13 +68,15 @@ const M = {
   ceil: std(0x6a5038, .1, .95), brass: std(0xc8923f, .72, .34), copper: std(0xb8613a, .72, .38),
   iron: std(0x4b4d4e, .6, .55), dark: std(0x1c1613, .4, .8), red: std(0x9c2f20, .3, .5),
   glass: new THREE.MeshStandardMaterial({ color: 0xffdf9e, emissive: 0xc98a3a, emissiveIntensity: .5, depthWrite: false, transparent: true, opacity: .3, roughness: .08, metalness: .1 }),
-  glow: new THREE.MeshBasicMaterial({ color: 0xffd48a, toneMapped: false, fog: false }), fire: new THREE.MeshBasicMaterial({ color: 0x120a06 }),
+  glow: new THREE.MeshBasicMaterial({ color: 0xffd48a, toneMapped: false, fog: false }), brick: std(0xffffff, .05, .75, { map: brickTex, bumpMap: brickTex, bumpScale: 1.5 }), cork: std(0xb98a55, 0, .95),
+  water: new THREE.MeshStandardMaterial({ color: 0x2c8f92, emissive: 0x0d4a50, emissiveIntensity: .7, transparent: true, opacity: .8, roughness: .16, metalness: .25, bumpMap: rippleTex, bumpScale: 3 }),
+  fire: new THREE.MeshBasicMaterial({ color: 0x120a06 }),
 };
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15100c); scene.fog = new THREE.FogExp2(0x2a1d13, .05);
 const cam = new THREE.PerspectiveCamera(74, 1.6, .05, 40); cam.rotation.order = 'YXZ'; scene.add(cam);
 const gl = new THREE.WebGLRenderer({ canvas: $('view') as HTMLCanvasElement, antialias: true });
 gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 1.25;
-scene.add(new THREE.HemisphereLight(0xe6d2ae, 0x5a3f2a, 1.9));
+const sky = new THREE.HemisphereLight(0xe6d2ae, 0x5a3f2a, 1.9); scene.add(sky);
 
 type Mat = THREE.Material;
 const add = (p: THREE.Object3D, g: THREE.BufferGeometry, m: Mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); p.add(o); return o; };
@@ -70,104 +89,149 @@ function gearGeo(r: number, teeth: number) {
   for (let i = 0; i < 5; i++) { const a = i / 5 * 6.283, h = new THREE.Path(); h.absarc(Math.cos(a) * r * .48, Math.sin(a) * r * .48, r * .17, 0, 6.283); p.holes.push(h); }
   return new THREE.ExtrudeGeometry(p, { depth: .06, bevelSize: .01, bevelThickness: .01, bevelSegments: 1 });
 }
-const at = (x: number, y: number) => MAP[y]?.[x] ?? '#';
+let world = new THREE.Group();
+const at = (x: number, y: number) => LEVELS[s.level].map[y]?.[x] ?? '#';
 /** A group mounted on a wall: +z points into the room. */
-function mount(x: number, y: number, d: number, h: number) { const g = new THREE.Group(); g.position.set(x * S + DX[d] * .97, h, y * S + DY[d] * .97); g.rotation.y = -d * Math.PI / 2; scene.add(g); return g; }
+function mount(x: number, y: number, d: number, h: number) { const g = new THREE.Group(); g.position.set(x * S + DX[d] * .97, h, y * S + DY[d] * .97); g.rotation.y = -d * Math.PI / 2; world.add(g); return g; }
 
-// ---------- build the level ----------
-const spinning: { o: THREE.Object3D; v: number; steam: boolean }[] = [];
-const jets: { x: number; o: THREE.Group }[] = [];
-const wallG = new THREE.PlaneGeometry(S, H), tileG = new THREE.PlaneGeometry(S, S);
-MAP.forEach((row, y) => [...row].forEach((c, x) => {
-  if (c === '#') return;
-  if (c !== 'P') add(scene, tileG, M.floor, x * S, 0, y * S, -Math.PI / 2);
-  else { for (let d = 0; d < 4; d++) add(scene, new THREE.PlaneGeometry(S, 4), M.dark, x * S + DX[d], -2, y * S + DY[d], 0, -d * Math.PI / 2); add(scene, box(S, .1, .1), M.brass, x * S, .02, y * S - .95); add(scene, box(S, .1, .1), M.brass, x * S, .02, y * S + .95); }
-  add(scene, tileG, M.ceil, x * S, H, y * S, Math.PI / 2);
-  add(scene, box(S, .13, .2), M.iron, x * S, H - .07, y * S);
-  for (let d = 0; d < 4; d++) if (at(x + DX[d], y + DY[d]) === '#') {
-    add(scene, wallG, M.wall, x * S + DX[d], H / 2, y * S + DY[d], 0, -d * Math.PI / 2);
-    const g = mount(x, y, d, 0);
-    add(g, cyl(.055, S, 12), M.copper, 0, H - .28, .06, 0, 0, Math.PI / 2);
-    add(g, cyl(.03, S, 10), M.brass, 0, H - .42, .04, 0, 0, Math.PI / 2);
-    if ((x + y) % 2) add(g, cyl(.085, .12, 12), M.brass, 0, H - .28, .06, 0, 0, Math.PI / 2);
-  }
-  if (c === 'J') { const o = new THREE.Group(); o.position.set(x * S, 0, y * S); add(o, ring(.3, .05), M.brass, 0, .04, 0, Math.PI / 2); scene.add(o); jets.push({ x, o }); }
-}));
-
-const lampAt = (x: number, y: number, d: number) => {
-  const g = mount(x, y, d, 1.45); add(g, cyl(.09, .06), M.brass, 0, -.2, .03, Math.PI / 2); add(g, cyl(.02, .24, 8), M.brass, 0, -.2, .13, Math.PI / 2);
-  add(g, cyl(.07, .05), M.brass, 0, -.17, .24); add(g, new THREE.SphereGeometry(.12, 16, 12), M.glass, 0, -.03, .24); add(g, new THREE.SphereGeometry(.05, 10, 8), M.glow, 0, -.05, .24);
-  const l = new THREE.PointLight(0xffb45e, 7, 9, 1.6); l.position.set(0, 0, .4); g.add(l); return l;
+// ---------- build a level ----------
+type Built = {
+  spinning: { o: THREE.Object3D; v: number; steam: boolean }[]; puffs: { p: THREE.Sprite; x: number; f: number }[]; lamps: THREE.PointLight[];
+  clickable: THREE.Object3D[]; items: Map<number, THREE.Group>; water: THREE.Mesh[]; hands: THREE.Object3D[]; wheels: THREE.Object3D[];
+  gate?: Leaf; door?: Leaf; plate?: THREE.Group; lift?: THREE.Group; needle?: THREE.Object3D; fireL?: THREE.PointLight; cog?: THREE.Object3D; lever?: THREE.Object3D;
 };
-const lamps = [lampAt(1, 1, 0), lampAt(5, 4, 1), lampAt(3, 6, 1), lampAt(7, 2, 3), lampAt(8, 5, 2), lampAt(8, 7, 0), lampAt(11, 9, 1)];
+type Leaf = { o: THREE.Group; w: THREE.Mesh };
+let B: Built;
+const BED = -.9, waterY = () => -.84 + tide(s) * .76;
 
-const gears = (x: number, y: number, d: number, list: [number, number, number, number, THREE.Material][], steam: boolean) => {
-  const g = mount(x, y, d, 1.2);
-  list.forEach(([gx, gy, r, dir, m], i) => { const o = add(g, gearGeo(r, Math.round(r * 40)), m, gx, gy, .03 + i * .035); add(o, cyl(.05, .1), M.iron, 0, 0, .06, Math.PI / 2); spinning.push({ o, v: dir / r * .12, steam }); });
-};
-gears(1, 2, 3, [[-.35, .1, .42, 1, M.brass], [.28, -.12, .28, -1, M.copper], [.2, .42, .2, 1, M.iron]], false);
-gears(2, 1, 0, [[.1, .1, .4, 1, M.copper], [-.48, -.15, .24, -1, M.brass]], false);
-gears(4, 1, 0, [[-.05, .05, .44, -1, M.brass], [.55, .25, .2, 1, M.iron]], false);
-gears(11, 1, 1, [[0, .1, .5, 1, M.brass], [-.6, -.1, .22, -1, M.copper]], true);
-gears(7, 1, 0, [[0, 0, .46, 1, M.copper], [.6, .2, .24, -1, M.brass]], true);
-gears(7, 9, 3, [[0, 0, .5, 1, M.brass]], true);
-
-// The great lamp
-{
-  const g = new THREE.Group(); g.position.set(3 * S, 0, 1 * S); scene.add(g);
-  add(g, cyl(.62, .2, 8, .72), M.iron, 0, .1); add(g, cyl(.4, .34, 24, .56), M.brass, 0, .36);
-  for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; add(g, cyl(.025, 1.25, 8), M.brass, Math.cos(a) * .55, 1.15, Math.sin(a) * .55); }
-  for (let i = 0; i < 7; i++) add(g, ring(.28 + Math.sin(i / 6 * Math.PI) * .2, .045), M.glass, 0, .68 + i * .155, 0, Math.PI / 2);
-  add(g, cyl(.06, .5), M.copper, 0, .8); const core = add(g, new THREE.SphereGeometry(.1, 16, 12), M.glow, 0, 1.12); core.scale.y = 1.5;
-  add(g, cyl(.3, .22, 24, .62), M.brass, 0, 1.88); const l = new THREE.PointLight(0xffd79a, 5, 7, 1.5); l.position.set(0, 1.2, .75); g.add(l);
-}
-// Return chute
-{ const g = mount(1, 4, 3, .55); add(g, cyl(.3, .3, 24), M.copper, 0, 0, .1, Math.PI / 2); add(g, cyl(.23, .32, 24), M.dark, 0, 0, .1, Math.PI / 2); }
-
-function doorAt(x: number, y: number, ew: boolean) {
-  const f = new THREE.Group(); f.position.set(x * S, 0, y * S); if (ew) f.rotation.y = Math.PI / 2; scene.add(f);
-  for (const q of [-.93, .93]) add(f, box(.16, H, .34), M.brass, q, H / 2); add(f, box(S, .26, .34), M.brass, 0, H - .13);
-  const o = new THREE.Group(); f.add(o);
-  for (let i = -3; i <= 3; i++) add(o, cyl(.04, 2.05, 10), M.iron, i * .23, 1.02);
-  for (const h of [.35, 1.7]) add(o, box(1.7, .12, .1), M.copper, 0, h);
-  const w = add(o, gearGeo(.42, 16), M.brass, 0, 1.03, .03); return { o, w };
-}
-const gate = doorAt(6, 3, true), door = doorAt(9, 6, false);
-
-const plate = new THREE.Group(); plate.position.set(3 * S, 0, 8 * S); scene.add(plate);
-add(plate, cyl(.72, .1, 32), M.brass, 0, .1); add(plate, ring(.6, .04), M.red, 0, .16, 0, Math.PI / 2);
-const lift = new THREE.Group(); lift.position.set(9 * S, 0, 9 * S); scene.add(lift);
-add(lift, cyl(.88, .08, 32), M.brass, 0, .05); for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283 + .39; if (Math.sin(a) > -.7) add(lift, cyl(.03, 1.1, 8), M.brass, Math.cos(a) * .82, .6, Math.sin(a) * .82); }
-add(lift, new THREE.TorusGeometry(.82, .04, 8, 32, 4.5), M.copper, 0, 1.15, 0, Math.PI / 2, 0, -.67);
-
-// ---------- fixtures ----------
-const clickable: THREE.Object3D[] = [];
-const fx = Object.fromEntries(FIXTURES.map(f => { const g = mount(f.x, f.y, f.dir, 1.1); g.userData.cmd = { c: 'fixture', id: f.id }; clickable.push(g); return [f.id, g]; })) as Record<string, THREE.Group>;
-add(fx.fire, box(1.5, 1.5, .3), M.iron, 0, -.3, .12); add(fx.fire, cyl(.62, 1.5, 32), M.copper, 0, .55, .05, 0, 0, Math.PI / 2);
-for (const q of [-.5, 0, .5]) add(fx.fire, ring(.63, .03), M.brass, q, .55, .05, 0, Math.PI / 2);
-add(fx.fire, box(.8, .56, .06), M.brass, 0, -.4, .28); add(fx.fire, box(.64, .4, .07), M.fire, 0, -.4, .29); for (let i = -2; i <= 2; i++) add(fx.fire, box(.04, .42, .04), M.iron, i * .13, -.4, .34);
-const fireL = new THREE.PointLight(0xff7a2c, 0, 9, 1.5); fireL.position.set(0, -.3, .7); fx.fire.add(fireL);
-add(fx.gauge, cyl(.52, .14, 40), M.brass, 0, .1, .08, Math.PI / 2);
-add(fx.gauge, new THREE.CircleGeometry(.45, 40), new THREE.MeshStandardMaterial({ map: dialTex, roughness: .5, emissive: 0xffffff, emissiveMap: dialTex, emissiveIntensity: .18 }), 0, .1, .16);
-const needle = new THREE.Group(); needle.position.set(0, .1, .18); fx.gauge.add(needle); add(needle, box(.36, .03, .015), M.dark, .13); add(needle, cyl(.05, .04), M.brass, 0, 0, 0, Math.PI / 2);
-const wheels = (['valveA', 'valveB'] as const).map((id, i) => {
-  add(fx[id], cyl(.1, .3), M.copper, 0, 0, .12, Math.PI / 2); const w = new THREE.Group(); w.position.z = .28; fx[id].add(w);
-  add(w, ring(.34, .045), M.red); for (let k = 0; k < 2; k++) add(w, box(.66, .06, .04), M.red, 0, 0, 0, 0, 0, k * Math.PI / 2); add(w, new THREE.SphereGeometry(.07), M.brass, 0, .34);
-  add(fx[id], box(.42, .2, .04), M.brass, 0, .56, .03); for (let k = 0; k <= i; k++) add(fx[id], new THREE.SphereGeometry(.045), M.dark, (k - i / 2) * .16, .56, .06); return w;
-});
-
-// ---------- items ----------
+const puffT = paint(64, c => { const g = c.createRadialGradient(32, 32, 2, 32, 32, 31); g.addColorStop(0, 'rgba(255,244,228,.9)'); g.addColorStop(1, 'rgba(255,244,228,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); });
 const models: Record<Kind, () => THREE.Group> = {
   lantern() { const g = new THREE.Group(); add(g, cyl(.14, .06), M.brass, 0, .05); add(g, cyl(.1, .24), M.glass, 0, .2); add(g, new THREE.SphereGeometry(.05), M.glow, 0, .18); add(g, cyl(.05, .1, 20, .14), M.brass, 0, .37); add(g, ring(.09, .015), M.brass, 0, .5); return g; },
   ballast() { const g = new THREE.Group(); add(g, cyl(.18, .34, 24, .23), M.iron, 0, .18); add(g, cyl(.235, .06, 24), M.red, 0, .1); add(g, ring(.09, .03), M.iron, 0, .43); return g; },
   coal() { const g = new THREE.Group(); add(g, box(.42, .2, .26), std(0x2b2724, .2, .5), 0, .11); add(g, box(.44, .05, .28), M.copper, 0, .11); return g; },
+  cork() { const g = new THREE.Group(); add(g, cyl(.22, .32, 20), M.cork, 0, .17); for (const h of [.07, .27]) add(g, cyl(.228, .04, 20), M.copper, 0, h); add(g, cyl(.02, .22, 8), M.brass, 0, .42); add(g, new THREE.SphereGeometry(.045), M.red, 0, .54); return g; },
+  cog() { const g = new THREE.Group(); add(g, gearGeo(.24, 12), M.brass, 0, .1, 0, -1.1); return g; },
 };
-const itemM = s.items.map(i => { const g = models[i.kind](); g.scale.setScalar(1.25); g.userData.cmd = { c: 'grab', id: i.id }; scene.add(g); clickable.push(g); const l = new THREE.PointLight(0xffc27a, i.kind === 'lantern' ? 1.6 : .7, 2.4, 1.4); l.position.y = .7; g.add(l); return g; });
-const carry = new THREE.PointLight(0xffd6a0, 0, 13, 1.25); carry.position.set(.3, -.1, .1); cam.add(carry);
 
-// ---------- steam ----------
-const puffT = paint(64, c => { const g = c.createRadialGradient(32, 32, 2, 32, 32, 31); g.addColorStop(0, 'rgba(255,244,228,.9)'); g.addColorStop(1, 'rgba(255,244,228,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); });
-const puffs = jets.flatMap(j => Array.from({ length: 9 }, (_, i) => { const p = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffT, transparent: true, depthWrite: false, opacity: 0 })); j.o.add(p); return { p, x: j.x, f: i / 9 }; }));
+function build() {
+  scene.remove(world); world.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+  world = new THREE.Group(); scene.add(world);
+  const L = LEVELS[s.level], wet = hasTide(s);
+  B = { spinning: [], puffs: [], lamps: [], clickable: [], items: new Map(), water: [], hands: [], wheels: [] };
+  sky.color.set(wet ? 0xbfe0d2 : 0xe6d2ae); (scene.fog as THREE.FogExp2).color.set(wet ? 0x14241f : 0x2a1d13); (scene.background as THREE.Color).set(wet ? 0x0f1a17 : 0x15100c);
+  const wallG = new THREE.PlaneGeometry(S, H), tileG = new THREE.PlaneGeometry(S, S), sideG = new THREE.PlaneGeometry(S, .9);
+
+  L.map.forEach((row, y) => [...row].forEach((c, x) => {
+    if (c === '#') return;
+    if (c === '~') {
+      add(world, tileG, M.brick, x * S, BED, y * S, -Math.PI / 2);
+      B.water.push(add(world, tileG, M.water, x * S, 0, y * S, -Math.PI / 2));
+      for (let d = 0; d < 4; d++) if (at(x + DX[d], y + DY[d]) !== '~') {
+        add(world, sideG, M.brick, x * S + DX[d], -.45, y * S + DY[d], 0, -d * Math.PI / 2);
+        if (at(x + DX[d], y + DY[d]) !== '#') { const g = mount(x, y, d, 0); add(g, box(S, .07, .1), M.brass, 0, 0, 0); for (let i = 0; i < 3; i++) add(g, box(.7, .05, .09), M.iron, 0, -.22 - i * .22, .05); }
+      }
+    } else if (c === 'P') {
+      for (let d = 0; d < 4; d++) add(world, new THREE.PlaneGeometry(S, 4), M.dark, x * S + DX[d], -2, y * S + DY[d], 0, -d * Math.PI / 2);
+      for (const q of [-.95, .95]) add(world, box(S, .1, .1), M.brass, x * S, .02, y * S + q);
+    } else add(world, tileG, M.floor, x * S, 0, y * S, -Math.PI / 2);
+    add(world, tileG, M.ceil, x * S, H, y * S, Math.PI / 2); add(world, box(S, .13, .2), M.iron, x * S, H - .07, y * S);
+    for (let d = 0; d < 4; d++) if (at(x + DX[d], y + DY[d]) === '#') {
+      add(world, wallG, M.wall, x * S + DX[d], H / 2, y * S + DY[d], 0, -d * Math.PI / 2);
+      const g = mount(x, y, d, 0);
+      add(g, cyl(.055, S, 12), M.copper, 0, H - .28, .06, 0, 0, Math.PI / 2); add(g, cyl(.03, S, 10), M.brass, 0, H - .42, .04, 0, 0, Math.PI / 2);
+      if ((x + y) % 2) add(g, cyl(.085, .12, 12), M.brass, 0, H - .28, .06, 0, 0, Math.PI / 2);
+    }
+    if (c === 'J') {
+      const o = new THREE.Group(); o.position.set(x * S, 0, y * S); add(o, ring(.3, .05), M.brass, 0, .04, 0, Math.PI / 2); world.add(o);
+      for (let i = 0; i < 9; i++) { const p = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffT, transparent: true, depthWrite: false, opacity: 0 })); o.add(p); B.puffs.push({ p, x, f: i / 9 }); }
+    }
+    if (c === 'O') greatLamp(x, y);
+    if (c === 'G') B.gate = leaf(x, y, at(x, y - 1) === '#');
+    if (c === 'D') B.door = leaf(x, y, at(x, y - 1) === '#');
+    if (c === 'T') { const g = B.plate = new THREE.Group(); g.position.set(x * S, 0, y * S); world.add(g); add(g, cyl(.72, .1, 32), M.brass, 0, .1); add(g, ring(.6, .04), M.red, 0, .16, 0, Math.PI / 2); }
+    if (c === 'L') B.lift = cage(x, y);
+    if (c === 'W') {
+      const g = new THREE.Group(); g.position.set(x * S, 0, y * S); world.add(g);
+      add(g, new THREE.CylinderGeometry(.72, .78, .62, 32, 1, true), M.copper, 0, .31); add(g, new THREE.CylinderGeometry(.62, .62, .62, 32, 1, true), std(0x1c1613, .4, .8, { side: THREE.BackSide }), 0, .31); add(g, ring(.68, .06), M.brass, 0, .62, 0, Math.PI / 2);
+      const w = add(g, new THREE.CircleGeometry(.62, 32), M.water, 0, .1, 0, -Math.PI / 2); w.userData.well = true; B.water.push(w);
+      for (const q of [-.66, .66]) add(g, cyl(.035, 1.75, 10), M.brass, q, .87, 0); add(g, box(1.4, .08, .1), M.brass, 0, 1.74); add(g, cyl(.02, .3, 8), M.iron, 0, 1.57); add(g, cyl(.16, .05, 20), M.red, 0, 1.42);
+    }
+    if (c === 'X') { for (let i = 0; i < 4; i++) add(world, box(1.7, .3, .42), M.iron, x * S, -.1 - i * .2, y * S - .62 + i * .42); add(world, box(1.8, .02, 1.8), M.dark, x * S, .012, y * S); add(world, ring(.8, .05), M.brass, x * S, .05, y * S, Math.PI / 2); const l = new THREE.PointLight(0xffc27a, 7, 7, 1.4); l.position.set(x * S, 1.2, y * S); world.add(l); }
+  }));
+
+  if (!wet) {
+    ([[1, 1, 0], [5, 4, 1], [3, 6, 1], [7, 2, 3], [8, 5, 2], [8, 7, 0], [11, 9, 1]] as [number, number, number][]).forEach(q => lampAt(...q));
+    gears(1, 2, 3, [[-.35, .1, .42, 1, M.brass], [.28, -.12, .28, -1, M.copper], [.2, .42, .2, 1, M.iron]]); gears(2, 1, 0, [[.1, .1, .4, 1, M.copper], [-.48, -.15, .24, -1, M.brass]]); gears(4, 1, 0, [[-.05, .05, .44, -1, M.brass], [.55, .25, .2, 1, M.iron]]);
+    gears(11, 1, 1, [[0, .1, .5, 1, M.brass], [-.6, -.1, .22, -1, M.copper]], true); gears(7, 1, 0, [[0, 0, .46, 1, M.copper], [.6, .2, .24, -1, M.brass]], true); gears(7, 9, 3, [[0, 0, .5, 1, M.brass]], true);
+    const g = mount(1, 4, 3, .55); add(g, cyl(.3, .3, 24), M.copper, 0, 0, .1, Math.PI / 2); add(g, cyl(.23, .32, 24), M.dark, 0, 0, .1, Math.PI / 2);
+  } else {
+    ([[5, 7, 0], [9, 10, 1], [8, 1, 1], [13, 1, 0], [13, 8, 0], [16, 10, 1], [11, 11, 3]] as [number, number, number][]).forEach(q => lampAt(...q));
+    gears(5, 9, 3, [[0, .1, .5, 1, M.brass], [.62, -.1, .24, -1, M.copper]]); gears(8, 7, 0, [[.1, .05, .34, 1, M.copper]]); gears(7, 1, 0, [[-.1, 0, .46, -1, M.brass], [.52, .2, .22, 1, M.iron]]); gears(12, 3, 2, [[0, 0, .46, 1, M.copper]]); gears(13, 12, 1, [[0, 0, .5, 1, M.brass]]);
+    clockFace(mount(5, 2, 3, 1.25), .5);
+    B.lift = cage(L.start.x, L.start.y, true);
+  }
+  L.fixtures.forEach(fixtureAt);
+  for (const i of s.items) {
+    const g = models[i.kind](); g.scale.setScalar(1.25); g.userData.cmd = { c: 'grab', id: i.id }; world.add(g); B.clickable.push(g); B.items.set(i.id, g);
+    if (i.id >= 0) { const l = new THREE.PointLight(0xffc27a, i.kind === 'lantern' ? 1.6 : .8, 2.4, 1.4); l.position.y = .7; g.add(l); }
+  }
+}
+
+function lampAt(x: number, y: number, d: number) {
+  const g = mount(x, y, d, 1.45); add(g, cyl(.09, .06), M.brass, 0, -.2, .03, Math.PI / 2); add(g, cyl(.02, .24, 8), M.brass, 0, -.2, .13, Math.PI / 2);
+  add(g, cyl(.07, .05), M.brass, 0, -.17, .24); add(g, new THREE.SphereGeometry(.12, 16, 12), M.glass, 0, -.03, .24); add(g, new THREE.SphereGeometry(.05, 10, 8), M.glow, 0, -.05, .24);
+  const l = new THREE.PointLight(0xffb45e, 15, 9, 1.6); l.position.set(0, 0, .4); g.add(l); B.lamps.push(l);
+}
+function gears(x: number, y: number, d: number, list: [number, number, number, number, Mat][], steam = false) {
+  const g = mount(x, y, d, 1.2);
+  list.forEach(([gx, gy, r, dir, m], i) => { const o = add(g, gearGeo(r, Math.round(r * 40)), m, gx, gy, .03 + i * .035); add(o, cyl(.05, .1), M.iron, 0, 0, .06, Math.PI / 2); B.spinning.push({ o, v: dir / r * .12, steam }); });
+}
+function greatLamp(x: number, y: number) {
+  const g = new THREE.Group(); g.position.set(x * S, 0, y * S); world.add(g);
+  add(g, cyl(.62, .2, 8, .72), M.iron, 0, .1); add(g, cyl(.4, .34, 24, .56), M.brass, 0, .36);
+  for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; add(g, cyl(.025, 1.25, 8), M.brass, Math.cos(a) * .55, 1.15, Math.sin(a) * .55); }
+  for (let i = 0; i < 7; i++) add(g, ring(.28 + Math.sin(i / 6 * Math.PI) * .2, .045), M.glass, 0, .68 + i * .155, 0, Math.PI / 2);
+  add(g, cyl(.06, .5), M.copper, 0, .8); add(g, new THREE.SphereGeometry(.1, 16, 12), M.glow, 0, 1.12).scale.y = 1.5;
+  add(g, cyl(.3, .22, 24, .62), M.brass, 0, 1.88); const l = new THREE.PointLight(0xffd79a, 5, 7, 1.5); l.position.set(0, 1.2, .75); g.add(l);
+}
+function leaf(x: number, y: number, ew: boolean): Leaf {
+  const f = new THREE.Group(); f.position.set(x * S, 0, y * S); if (ew) f.rotation.y = Math.PI / 2; world.add(f);
+  for (const q of [-.93, .93]) add(f, box(.16, H, .34), M.brass, q, H / 2); add(f, box(S, .26, .34), M.brass, 0, H - .13);
+  const o = new THREE.Group(); f.add(o);
+  for (let i = -3; i <= 3; i++) add(o, cyl(.04, 2.05, 10), M.iron, i * .23, 1.02); for (const h of [.35, 1.7]) add(o, box(1.7, .12, .1), M.copper, 0, h);
+  return { o, w: add(o, gearGeo(.42, 16), M.brass, 0, 1.03, .03) };
+}
+function cage(x: number, y: number, floorOnly = false) {
+  const g = new THREE.Group(); g.position.set(x * S, 0, y * S); world.add(g); add(g, cyl(.88, .08, 32), M.brass, 0, floorOnly ? .01 : .05); if (floorOnly) return g;
+  for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283 + .39; if (Math.sin(a) > -.7) add(g, cyl(.03, 1.1, 8), M.brass, Math.cos(a) * .82, .6, Math.sin(a) * .82); }
+  add(g, new THREE.TorusGeometry(.82, .04, 8, 32, 4.5), M.copper, 0, 1.15, 0, Math.PI / 2, 0, -.67); return g;
+}
+function clockFace(g: THREE.Group, r: number) {
+  add(g, cyl(r * 1.14, .14, 48), M.brass, 0, 0, .07, Math.PI / 2);
+  add(g, new THREE.CircleGeometry(r, 48), new THREE.MeshStandardMaterial({ map: clockTex, roughness: .5, emissive: 0xffffff, emissiveMap: clockTex, emissiveIntensity: .28 }), 0, 0, .15);
+  const h = new THREE.Group(); h.position.z = .17; g.add(h); add(h, box(.05, r * .84, .015), M.dark, 0, -r * .36); add(h, cyl(.06, .05), M.brass, 0, 0, 0, Math.PI / 2); B.hands.push(h);
+}
+function fixtureAt(f: Fixture) {
+  const g = mount(f.x, f.y, f.dir, f.id === 'clock' ? 1.32 : 1.1); g.userData.cmd = { c: 'fixture', id: f.id }; B.clickable.push(g);
+  if (f.id === 'fire') {
+    add(g, box(1.5, 1.5, .3), M.iron, 0, -.3, .12); add(g, cyl(.62, 1.5, 32), M.copper, 0, .55, .05, 0, 0, Math.PI / 2); for (const q of [-.5, 0, .5]) add(g, ring(.63, .03), M.brass, q, .55, .05, 0, Math.PI / 2);
+    add(g, box(.8, .56, .06), M.brass, 0, -.4, .28); add(g, box(.64, .4, .07), M.fire, 0, -.4, .29); for (let i = -2; i <= 2; i++) add(g, box(.04, .42, .04), M.iron, i * .13, -.4, .34);
+    B.fireL = new THREE.PointLight(0xff7a2c, 0, 9, 1.5); B.fireL.position.set(0, -.3, .7); g.add(B.fireL);
+  } else if (f.id === 'gauge') {
+    add(g, cyl(.52, .14, 40), M.brass, 0, .1, .08, Math.PI / 2); add(g, new THREE.CircleGeometry(.45, 40), new THREE.MeshStandardMaterial({ map: dialTex, roughness: .5, emissive: 0xffffff, emissiveMap: dialTex, emissiveIntensity: .18 }), 0, .1, .16);
+    const n = B.needle = new THREE.Group(); n.position.set(0, .1, .18); g.add(n); add(n, box(.36, .03, .015), M.dark, .13); add(n, cyl(.05, .04), M.brass, 0, 0, 0, Math.PI / 2);
+  } else if (f.id === 'clock') {
+    clockFace(g, .6);
+    add(g, box(.9, .34, .12), M.iron, 0, -.86, .06); add(g, cyl(.13, .05, 24), M.dark, -.2, -.86, .13, Math.PI / 2);
+    B.cog = add(g, gearGeo(.17, 10), M.brass, -.2, -.86, .14); B.cog.visible = false;
+    const l = B.lever = new THREE.Group(); l.position.set(.24, -.86, .16); g.add(l); add(l, cyl(.025, .42, 10), M.brass, 0, .2); add(l, new THREE.SphereGeometry(.06, 14, 10), M.red, 0, .42); add(l, cyl(.05, .06), M.brass, 0, 0, 0, Math.PI / 2);
+  } else {
+    const i = f.id === 'valveB' ? 1 : 0; add(g, cyl(.1, .3), M.copper, 0, 0, .12, Math.PI / 2); const w = new THREE.Group(); w.position.z = .28; g.add(w);
+    add(w, ring(.34, .045), M.red); for (let k = 0; k < 2; k++) add(w, box(.66, .06, .04), M.red, 0, 0, 0, 0, 0, k * Math.PI / 2); add(w, new THREE.SphereGeometry(.07), M.brass, 0, .34);
+    add(g, box(.42, .2, .04), M.brass, 0, .56, .03); for (let k = 0; k <= i; k++) add(g, new THREE.SphereGeometry(.045), M.dark, (k - i / 2) * .16, .56, .06); B.wheels[i] = w;
+  }
+}
+const carry = new THREE.PointLight(0xffd6a0, 0, 13, 1.25); carry.position.set(.3, -.1, .1); cam.add(carry);
 
 // ---------- sound, synthesised ----------
 let ac: AudioContext | null = null, muted = false;
@@ -176,34 +240,70 @@ function hiss(len: number, vol: number, f: number) { if (!ac || muted) return; c
 const sfx: Record<Ev, () => void> = {
   step: () => { hiss(.09, .3, 240); tone(95, .08, .1); }, bump: () => tone(70, .14, .22), turn: () => hiss(.06, .07, 700), grab: () => tone(520, .09, .08, 'triangle', 760),
   drop: () => tone(170, .12, .14), throw: () => hiss(.22, .16, 900), land: () => { tone(230, .2, .13, 'square', 120); hiss(.1, .2, 500); }, clank: () => { tone(330, .6, .18, 'triangle', 300); tone(497, .5, .1); },
+  wade: () => { hiss(.4, .3, 620); tone(120, .2, .06, 'sine', 80); }, splash: () => { hiss(.5, .35, 900); tone(240, .25, .1, 'sine', 90); }, swept: () => { hiss(1.5, .6, 480); tone(90, .9, .2, 'sine', 45); },
+  tick: () => tone(s.hold > 0 ? 1500 : 1050, .035, .045, 'square'), lever: () => { tone(180, .3, .16, 'square', 120); tone(420, .4, .1); hiss(.2, .2, 1400); },
+  lift: () => { tone(110, 2, .15, 'sawtooth', 50); hiss(2, .15, 300); }, level: () => tone(196, 1, .12),
   gate: () => { for (let i = 0; i < 9; i++) setTimeout(() => tone(140 + i * 9, .07, .11, 'square'), i * 150); }, valve: () => { tone(260, .16, .08, 'sawtooth', 190); hiss(.35, .1, 2600); },
   fire: () => { hiss(1.4, .4, 320); tone(60, 1, .2); }, vent: () => { hiss(1.3, .35, 3200); tone(1250, .9, .07, 'sine', 1500); }, burn: () => hiss(.8, .5, 1800), win: () => [196, 247, 294, 392].forEach((f, i) => setTimeout(() => tone(f, 1.2, .13), i * 190)),
 };
 
+// ---------- saving, in this browser only ----------
+const KEY = 'fathomlight-save';
+const valid = (d: any): d is State => d?.v === SAVE_VERSION && Array.isArray(d.items) && !!LEVELS[d.level] && !d.won;
+const load = (): State | null => { try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); return valid(d) ? d : null; } catch { return null; } };
+const save = () => { try { if (s.won) localStorage.removeItem(KEY); else localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* the game works without saves */ } };
+
 // ---------- input ----------
-let queue: Cmd[] = []; const moving = (c: Cmd) => c.c === 'move' || c.c === 'turn';
-const push = (c: Cmd) => { ac ??= new AudioContext(); if (ac.state === 'suspended') ac.resume(); if (queue.length < 2) queue.push(c); };
+let queue: Cmd[] = [], playing = false; const moving = (c: Cmd) => c.c === 'move';
+const wake = () => { ac ??= new AudioContext(); if (ac.state === 'suspended') ac.resume(); };
+const push = (c: Cmd) => { if (!playing) return; wake(); if (queue.length < 2) queue.push(c); };
 const KEYS: Record<string, Cmd> = { w: { c: 'move', rel: 0 }, d: { c: 'move', rel: 1 }, s: { c: 'move', rel: 2 }, a: { c: 'move', rel: 3 }, q: { c: 'turn', by: -1 }, e: { c: 'turn', by: 1 }, arrowup: { c: 'move', rel: 0 }, arrowdown: { c: 'move', rel: 2 }, arrowleft: { c: 'turn', by: -1 }, arrowright: { c: 'turn', by: 1 }, ' ': { c: 'use' }, f: { c: 'throw' }, r: { c: 'drop' }, 1: { c: 'slot', i: 0 }, 2: { c: 'slot', i: 1 }, 3: { c: 'slot', i: 2 } };
-addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = KEYS[e.key.toLowerCase()]; if (!k || (e.key === ' ' && e.target instanceof HTMLButtonElement)) return; e.preventDefault(); if (!e.repeat || moving(k)) push(k); });
-document.querySelectorAll<HTMLButtonElement>('[data-k]').forEach(b => b.addEventListener('click', () => push(KEYS[b.dataset.k!])));
-$('mute').addEventListener('click', () => { muted = !muted; $('mute').textContent = muted ? 'Sound off' : 'Sound on'; });
-const restart = () => { s = newGame(); queue = []; $('end').hidden = true; snap = true; };
-$('restart').addEventListener('click', restart); $('again').addEventListener('click', restart);
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; const key = e.key.toLowerCase();
+  if (key === 'h' && playing) return showHint(); if (key === 'escape' && playing) return menu();
+  const k = KEYS[key]; if (!k || !playing) return; e.preventDefault(); if (!e.repeat || (moving(k) && !queue.length)) push(k);
+});
+// Hold a movement button to keep walking. Pointer capture is avoided so a slide off the button stops it.
+document.querySelectorAll<HTMLButtonElement>('[data-k]').forEach(b => {
+  const k = KEYS[b.dataset.k!]; let t = 0; const stop = () => { clearInterval(t); t = 0; };
+  b.addEventListener('click', () => { push(k); b.blur(); });
+  if (moving(k)) { b.addEventListener('pointerdown', () => { stop(); t = window.setInterval(() => { if (!queue.length) push(k); }, 260); }); for (const e of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(e, stop); }
+});
 const ray = new THREE.Raycaster();
-const hit = (e: MouseEvent) => { const r = gl.domElement.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); let o: THREE.Object3D | null = ray.intersectObjects(clickable.filter(q => q.visible))[0]?.object ?? null; while (o && !o.userData.cmd) o = o.parent; return o?.userData.cmd as Cmd | undefined; };
+const hit = (e: MouseEvent) => { const r = gl.domElement.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); let o: THREE.Object3D | null = ray.intersectObjects(B.clickable.filter(q => q.visible))[0]?.object ?? null; while (o && !o.userData.cmd) o = o.parent; return o?.userData.cmd as Cmd | undefined; };
 gl.domElement.addEventListener('click', e => { const c = hit(e); if (c) push(c); });
-gl.domElement.addEventListener('pointermove', e => { gl.domElement.style.cursor = hit(e) ? 'pointer' : 'default'; });
+gl.domElement.addEventListener('pointermove', e => { gl.domElement.style.cursor = playing && hit(e) ? 'pointer' : 'default'; });
+
+// ---------- menus ----------
+const showHint = () => { s.msg = 'Hint: ' + hint(s); };
+$('hint').addEventListener('click', () => { if (playing) showHint(); });
+$('mute').addEventListener('click', () => { muted = !muted; $('mute').textContent = muted ? 'Sound off' : 'Sound on'; });
+$('menu').addEventListener('click', () => playing ? menu() : undefined);
+function menu() { save(); playing = false; queue = []; $('continue').hidden = !load(); $('title').hidden = false; $('end').hidden = true; ($('continue').hidden ? $('new') : $('continue')).focus(); }
+function play(next: State) { s = next; queue = []; snap = true; build(); $('title').hidden = $('end').hidden = true; playing = true; wake(); (document.activeElement as HTMLElement)?.blur(); }
+$('continue').addEventListener('click', () => play(load() ?? newGame()));
+$('new').addEventListener('click', () => play(newGame())); $('again').addEventListener('click', () => play(newGame()));
+$('skip').addEventListener('click', () => play(newGame(1)));
+function finish() { const t = Math.round(s.tick / TPS); $('time').textContent = `${Math.floor(t / 60)} min ${t % 60} s`; save(); setTimeout(() => { if (s.won) { playing = false; $('end').hidden = false; $('again').focus(); } }, 1200); }
 
 // ---------- panel ----------
 const ICON: Record<Kind, string> = {
   lantern: '<path d="M14 34h20v4H14zM17 18h14v14H17zM19 12h10l4 5H15z" fill="#c8923f"/><circle cx="24" cy="25" r="4" fill="#ffd98f"/>',
   ballast: '<circle cx="24" cy="12" r="4" fill="none" stroke="#a9a59c" stroke-width="3"/><path d="M16 17h16l4 21H12z" fill="#85827b"/><path d="M13 31h22v4H12.500z" fill="#b3402c"/>',
   coal: '<path d="M8 20h32v16H8z" fill="#14100e" stroke="#6b5b4e" stroke-width="2"/><path d="M8 26h32v4H8z" fill="#b8613a"/>',
+  cork: '<path d="M13 18h22v22H13z" fill="#b98a55"/><path d="M12 21h24v4H12zM12 33h24v4H12z" fill="#b8613a"/><path d="M23 9h2v9h-2z" fill="#c8923f"/><circle cx="24" cy="8" r="4" fill="#b3402c"/>',
+  cog: '<circle cx="24" cy="24" r="14" fill="none" stroke="#c8923f" stroke-width="7" stroke-dasharray="7.330 7.330"/><circle cx="24" cy="24" r="9" fill="none" stroke="#c8923f" stroke-width="7"/>',
 };
-const NAME: Record<Kind, string> = { lantern: 'Shutter lamp', ballast: 'Iron ballast', coal: 'Coal brick' };
+const NAME: Record<Kind, string> = { lantern: 'Shutter lamp', ballast: 'Iron ballast', coal: 'Coal brick', cork: 'Cork float', cog: 'Brass cog' };
 let drawn = '';
 function panel() {
-  const key = [s.hand, s.bag, s.msg, s.health, s.dir].join('|'); if (key === drawn) return; drawn = key;
+  if (hasTide(s)) {
+    const h = tide(s), safe = h <= WADE;
+    $('fill').style.width = h * 100 + '%'; $('tide').classList.toggle('safe', safe);
+    $('tword').textContent = s.hold > 0 ? `Held, ${Math.ceil(s.hold / TPS)} s` : safe ? 'Low: safe to wade' : rising(s) ? 'Rising' : 'Falling';
+  }
+  const key = [s.level, s.hand, s.bag, s.msg, s.health, s.dir].join('|'); if (key === drawn) return; drawn = key;
+  $('tide').hidden = !hasTide(s); $('where').textContent = LEVELS[s.level].name;
   const slot = (id: number, empty: string) => { const it = itemOf(s, id); return it ? `<svg viewBox="0 0 48 48" aria-hidden="true">${ICON[it.kind]}</svg><span>${NAME[it.kind]}</span>` : `<span class="e">${empty}</span>`; };
   $('hand').innerHTML = slot(s.hand, 'Empty hand'); s.bag.forEach((b, i) => { $('bag' + i).innerHTML = slot(b, 'Satchel ' + (i + 1)); });
   $('msg').textContent = s.msg; $('health').setAttribute('aria-label', `Health ${s.health} of 3`); [...$('health').children].forEach((v, i) => v.classList.toggle('on', i < s.health));
@@ -211,33 +311,55 @@ function panel() {
 }
 
 // ---------- loop ----------
-let last = performance.now(), acc = 0, yaw = 0, snap = true, shake = 0; const pos = new THREE.Vector3();
-function frame(now: number) {
-  const dt = Math.min(.1, (now - last) / 1000); last = now; acc += dt;
-  while (acc >= 1 / TPS) {
-    acc -= 1 / TPS; const go: Cmd[] = []; if (queue.length && !(s.cool > 0 && moving(queue[0]))) go.push(queue.shift()!);
-    step(s, go); for (const e of s.ev) { sfx[e](); if (e === 'burn' || e === 'bump') shake = calm ? 0 : e === 'burn' ? .12 : .035; if (e === 'win') setTimeout(() => { if (s.won) { $('end').hidden = false; $('again').focus(); } }, 1900); }
+let last = performance.now(), acc = 0, yaw = 0, snap = true, shake = 0, sink = 0, eye = 1.2; const pos = new THREE.Vector3();
+const ease = (from: number, to: number, k: number) => from + (to - from) * k;
+function tickSim() {
+  const go: Cmd[] = []; if (queue.length && !(s.cool > 0 && moving(queue[0]))) go.push(queue.shift()!);
+  step(s, go);
+  for (const e of s.ev) {
+    sfx[e](); if (e === 'burn' || e === 'swept') shake = calm ? 0 : .12; if (e === 'bump') shake = calm ? 0 : .035;
+    if (e === 'level') { queue = []; snap = true; build(); save(); $('fade').classList.remove('on'); }
+    if (e === 'lift') { queue = []; setTimeout(() => $('fade').classList.toggle('on', s.leaving > 0), 1100); }
+    if (e === 'win') finish();
   }
-  const t = now / 1000, k = snap || calm ? 1 : 1 - Math.exp(-dt * 14); snap = false;
-  let dy = -s.dir * Math.PI / 2 - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw += dy * k;
-  pos.lerp(new THREE.Vector3(s.x * S, 0, s.y * S), k); shake *= Math.exp(-dt * 9);
-  const sink = s.won ? Math.min(3, (pos.y, sinkT += dt) * 1) : (sinkT = 0);
-  cam.position.set(pos.x + Math.sin(yaw) * .62 + Math.sin(t * 60) * shake, 1.2 - sink, pos.z + Math.cos(yaw) * .62); cam.rotation.set(-.07, yaw, 0); lift.position.y = -sink;
-  const has = [s.hand, ...s.bag].some(i => itemOf(s, i)?.kind === 'lantern'); carry.intensity += ((has ? 9 : 1.2) - carry.intensity) * .1;
-  lamps.forEach((l, i) => { l.intensity = 15 + (calm ? 0 : Math.sin(t * 9 + i * 2) * .3 + Math.sin(t * 23 + i) * .2); });
-  for (const g of spinning) if (!calm && (!g.steam || s.lit)) g.o.rotation.z += g.v * dt * 3;
-  gate.o.position.y = -s.gate * 2.15; door.o.position.y = -s.door * 2.15; gate.w.rotation.z = s.gate * 6; door.w.rotation.z = s.door * 6;
-  plate.position.y += ((s.gateOpen ? -.09 : 0) - plate.position.y) * .1;
-  needle.rotation.z = -Math.PI * (.75 + (s.pressure + (s.lit && !calm ? Math.sin(t * 17) * .04 : 0)) / 9 * 1.5);
-  [s.a, s.b].forEach((v, i) => { const want = -v * Math.PI / 2; wheels[i].rotation.z += (want - wheels[i].rotation.z) * .2; });
-  M.fire.color.set(s.lit ? 0xff8a34 : 0x120a06); fireL.intensity = s.lit ? 10 + (calm ? 0 : Math.sin(t * 13) * 1.5) : .5;
-  s.items.forEach((i, n) => { const g = itemM[n]; g.visible = i.where === 'floor' || i.where === 'air'; const f = i.where === 'air' && i.left > 0 ? i.t / 4 : 0; g.position.set((i.x + DX[i.dir] * f) * S, i.where === 'air' ? .9 : at(i.x, i.y) === 'T' ? .15 : 0, (i.y + DY[i.dir] * f) * S); g.rotation.x = i.where === 'air' ? t * 9 : 0; });
-  for (const q of puffs) { const on = jetOn(s, q.x), f = (t * 1.5 + q.f) % 1, m = q.p.material; m.opacity += ((on ? .62 * (1 - f) : s.lit && f < .15 ? .15 : 0) - m.opacity) * .25; q.p.position.set(Math.sin(q.f * 40) * .16 * f, f * 2.1, Math.cos(q.f * 31) * .16 * f); q.p.scale.setScalar(.35 + f * .9); }
+  if (s.tick % 60 === 0 && !s.leaving) save();
+}
+function frame(now: number) {
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (playing) { acc += dt; while (acc >= 1 / TPS) { acc -= 1 / TPS; tickSim(); } }
+  const t = now / 1000, wet = at(s.x, s.y) === '~', k = snap || calm ? 1 : 1 - Math.exp(-dt * (wet ? 5.500 : 14));
+  let dy = -s.dir * Math.PI / 2 - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw += dy * (snap || calm ? 1 : 1 - Math.exp(-dt * 14));
+  pos.lerp(new THREE.Vector3(s.x * S, 0, s.y * S), k); eye = ease(eye, wet ? .72 : 1.2, k); shake *= Math.exp(-dt * 9); snap = false;
+  sink = s.leaving ? Math.min(3, s.leaving / TPS * 1.2) : 0;
+  const bob = wet && !calm ? Math.sin(t * 2.2) * .02 : 0;
+  cam.position.set(pos.x + Math.sin(yaw) * .62 + Math.sin(t * 60) * shake, eye + bob - sink, pos.z + Math.cos(yaw) * .62); cam.rotation.set(-.07, yaw, 0);
+  if (B.lift) B.lift.position.y = -sink;
+  const has = [s.hand, ...s.bag].some(i => itemOf(s, i)?.kind === 'lantern'); carry.intensity = ease(carry.intensity, has ? 9 : 1.2, .1);
+  B.lamps.forEach((l, i) => { l.intensity = 15 + (calm ? 0 : Math.sin(t * 9 + i * 2) * .5 + Math.sin(t * 23 + i) * .3); });
+  const run = s.hold > 0 ? 0 : 1; for (const g of B.spinning) if (!calm && (!g.steam || s.lit)) g.o.rotation.z += g.v * dt * 3 * run;
+  for (const [l, v] of [[B.gate, s.gate], [B.door, s.door]] as const) if (l) { l.o.position.y = -v * 2.15; l.w.rotation.z = v * 6; }
+  if (B.plate) B.plate.position.y = ease(B.plate.position.y, s.gateOpen ? -.09 : 0, .1);
+  if (B.needle) B.needle.rotation.z = -Math.PI * (.75 + (s.pressure + (s.lit && !calm ? Math.sin(t * 17) * .04 : 0)) / 9 * 1.5);
+  B.wheels.forEach((w, i) => { w.rotation.z = ease(w.rotation.z, -(i ? s.b : s.a) * Math.PI / 2, .2); });
+  M.fire.color.set(s.lit ? 0xff8a34 : 0x120a06); if (B.fireL) B.fireL.intensity = s.lit ? 10 + (calm ? 0 : Math.sin(t * 13) * 1.5) : .5;
+  const wy = waterY(); for (const w of B.water) w.position.y = w.userData.well ? .14 + tide(s) * .4 : wy;
+  if (!calm) rippleTex.offset.set(t * .03, t * .045);
+  for (const h of B.hands) h.rotation.z = -s.phase / TIDE_PERIOD * Math.PI * 2;
+  if (B.cog) { B.cog.visible = s.cogFitted; B.cog.rotation.z = s.phase / TIDE_PERIOD * 12; }
+  if (B.lever) B.lever.rotation.z = ease(B.lever.rotation.z, s.hold > 0 ? -1.2 + (1 - s.hold / HOLD) * .9 : s.cogFitted ? .3 : -2.7, .2);
+  for (const i of s.items) {
+    const g = B.items.get(i.id); if (!g) continue; g.visible = i.where === 'floor' || i.where === 'air' || i.where === 'well';
+    const f = i.where === 'air' && i.left > 0 ? i.t / 4 : 0, c = at(i.x, i.y);
+    const y = i.where === 'air' ? .9 : i.where === 'well' ? .02 + tide(s) * .62 : c === '~' ? (i.kind === 'cork' ? Math.max(BED, wy - .12) : BED) : c === 'T' ? .15 : 0;
+    g.position.set((i.x + DX[i.dir] * f) * S, y, (i.y + DY[i.dir] * f) * S); g.rotation.x = i.where === 'air' ? t * 9 : 0;
+  }
+  for (const q of B.puffs) { const on = jetOn(s, q.x), f = (t * 1.5 + q.f) % 1, m = q.p.material; m.opacity += ((on ? .62 * (1 - f) : s.lit && f < .15 ? .15 : 0) - m.opacity) * .25; q.p.position.set(Math.sin(q.f * 40) * .16 * f, f * 2.1, Math.cos(q.f * 31) * .16 * f); q.p.scale.setScalar(.35 + f * .9); }
   panel(); gl.render(scene, cam); requestAnimationFrame(frame);
 }
-let sinkT = 0;
-const ro = new ResizeObserver(() => { const b = $('stage'), w = b.clientWidth, h = b.clientHeight; gl.setPixelRatio(Math.min(devicePixelRatio, 1.75)); gl.setSize(w, h, false); cam.aspect = w / h; cam.fov = w < h * 1.1 ? 86 : 72; cam.updateProjectionMatrix(); }); ro.observe($('stage'));
+const ro = new ResizeObserver(() => { const b = $('stage'), w = b.clientWidth, h = b.clientHeight; if (!w || !h) return; gl.setPixelRatio(Math.min(devicePixelRatio, 1.75)); gl.setSize(w, h, false); cam.aspect = w / h; cam.fov = w < h * 1.1 ? 86 : 72; cam.updateProjectionMatrix(); }); ro.observe($('stage'));
+addEventListener('pagehide', () => { if (playing) save(); });
 const w = window as any;
-w.claude?.hot?.snapshot(() => s);
-const boot = (d: any) => { if (d?.items && d.bag) s = d; Object.defineProperty(w, 'fathom', { get: () => s }); $('load').remove(); requestAnimationFrame(frame); };
+w.claude?.hot?.snapshot(() => playing ? s : {});
+const boot = (d: any) => { build(); $('load').remove(); Object.defineProperty(w, 'fathom', { get: () => s }); requestAnimationFrame(frame); if (valid(d)) { play(d); } else { playing = true; menu0(); } };
+const menu0 = () => { playing = false; $('continue').hidden = !load(); $('title').hidden = false; };
 w.claude?.hot?.ready ? w.claude.hot.ready(boot) : boot(w.claude?.hot?.data);
